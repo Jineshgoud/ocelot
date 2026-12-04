@@ -11,6 +11,20 @@ run. Your model keys. Your sandboxes. Your database. Your phone.
 Bring your own model, bring your own computer, or run the whole thing offline on a laptop
 with Postgres in Docker. Nothing about the product assumes you are someone else's tenant.
 
+## What I changed vs upstream Rakazo
+
+Ocelot started as a fork of [elie222/rakazo](https://github.com/elie222/rakazo). I rebuilt three things on the fork:
+
+- **Model resolution prefers the configured connection.** The agent uses the model connection you set up, instead of falling back silently to something else.
+- **Optimistic send.** Messages appear instantly while the run works in the background, so the chat never feels stuck waiting.
+- **Thinking state, surfaced.** You see the agent Working or Thinking with elapsed time, instead of a silent wait.
+
+## Evaluation
+
+- A 2,510-test web suite covers the app, plus Playwright end to end checks (24 of 24 passing).
+- Shown at the Anurag University college showcase on Nov 27, 2026. The evaluators asked for a follow-up the next morning.
+- Live demo is down right now while the hosting tunnel is being reconfigured. The app runs locally with the steps below.
+
 ---
 
 ## Windows into the same brain
