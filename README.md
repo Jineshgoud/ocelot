@@ -25,6 +25,12 @@ Most agent products are a chat box you rent from someone else: their model, thei
 
 Bring your own model, bring your own computer, or run the whole thing on a laptop with Postgres in Docker. Nothing about the product assumes you are someone else's tenant.
 
+## Demo
+
+35-second tour: browser operation, live thinking state, optimistic send, model resolution, and the 2,510-test eval harness.
+
+[▶ Watch the Ocelot demo](docs/demo.mp4)
+
 ## How it hangs together
 
 ```mermaid
