@@ -42,7 +42,10 @@ import {
 import { neutralizeSpeakerLabels } from "./history-speakers.js";
 import { estimatePiImageTokens } from "./pi-image-context.js";
 import {
+  AUTO_ENTER_TOOLS,
+  autoEnterComputerEnabled,
   COMPUTER_MODE_TOOLS,
+  ComputerModeEntry,
   computerSelection,
   computerTarget,
   computerTransitionTool,
@@ -569,48 +572,55 @@ export class PiAgentRuntime implements AgentRuntime {
             agent.state.thinkingLevel = thinkingLevelFor(target.model, target.config.thinkingLevel);
           }
         };
+        // The one transition both enter_computer_mode and the auto-enter guard run. Callers may
+        // race in one batch (a browser call auto-enters while enter_computer_mode runs): re-read
+        // the LIVE mode after the awaited announcement so a transition another caller already
+        // made is a no-op and the mode never flips the wrong way.
+        const switchMode = async (target: "computer" | "main") => {
+          if (!computer) return;
+          if (mode === target) return;
+          const next = target === "computer" ? computer : mainTarget;
+          signal.throwIfAborted();
+          await request.onModelChange?.(next.config.provider, next.config.id, next === computer);
+          if (mode === target) return;
+          if (target === "computer") {
+            mainTarget = {
+              ...activeStreamTarget,
+              config: {
+                ...activeStreamTarget.config,
+                thinkingLevel: agent.state.thinkingLevel,
+              },
+            };
+            mode = "computer";
+            computerFrom = agent.state.messages.length;
+            fallbackState = computerFallbackState!;
+            setTarget(computer);
+          } else {
+            mode = "main";
+            computerSpan = [computerFrom, agent.state.messages.length];
+            fallbackState = mainFallbackState;
+            setTarget(mainTarget);
+          }
+          computerMode = {
+            version: 1,
+            mode,
+            main: computerSelection(mainTarget.config),
+            computer: computerSelection(computer.config),
+          };
+          if (mode === "computer") fallbackState.messagesBeforeSwitch = agent.state.messages.length;
+          tools = modeTools();
+          agent.state.tools = tools;
+        };
+        // Auto-enter removes computer tools from the offered list in main mode; the rollback
+        // flag keeps every one of them filtered there instead.
+        const autoEnter = computer !== undefined && autoEnterComputerEnabled();
         const modeTools = () => {
           if (!computer) return allTools;
           const transition = computerTransitionTool(
             mode,
-            async () => {
-              const next = mode === "main" ? computer : mainTarget;
-              await request.onModelChange?.(
-                next.config.provider,
-                next.config.id,
-                next === computer,
-              );
-              signal.throwIfAborted();
-              if (mode === "main") {
-                mainTarget = {
-                  ...activeStreamTarget,
-                  config: {
-                    ...activeStreamTarget.config,
-                    thinkingLevel: agent.state.thinkingLevel,
-                  },
-                };
-                mode = "computer";
-                computerFrom = agent.state.messages.length;
-                fallbackState = computerFallbackState!;
-                setTarget(computer);
-              } else {
-                mode = "main";
-                computerSpan = [computerFrom, agent.state.messages.length];
-                fallbackState = mainFallbackState;
-                setTarget(mainTarget);
-              }
-              computerMode = {
-                version: 1,
-                mode,
-                main: computerSelection(mainTarget.config),
-                computer: computerSelection(computer.config),
-              };
-              if (mode === "computer")
-                fallbackState.messagesBeforeSwitch = agent.state.messages.length;
-              tools = modeTools();
-              agent.state.tools = tools;
-            },
+            () => switchMode(mode === "main" ? "computer" : "main"),
             signal,
+            enterScope,
           );
           if (
             allTools.some((tool) =>
@@ -620,13 +630,42 @@ export class PiAgentRuntime implements AgentRuntime {
             throw new Error("Computer mode tool name collision");
           return [
             ...allTools.filter(
-              (tool) => mode === "computer" || !COMPUTER_MODE_TOOLS.has(tool.label),
+              (tool) =>
+                mode === "computer" ||
+                !COMPUTER_MODE_TOOLS.has(tool.label) ||
+                (autoEnter && AUTO_ENTER_TOOLS.has(tool.label)),
             ),
             transition,
           ];
         };
+        // One ComputerModeEntry per run: the browser auto-enter and an explicit
+        // enter_computer_mode join the same in-flight entry, so a batch with both makes one
+        // transition. The live-mode check inside ensure() makes a checkpoint-restore replay
+        // harmless.
+        const computerEntry = computer
+          ? new ComputerModeEntry(
+              () => switchMode("computer"),
+              () => mode === "computer",
+            )
+          : undefined;
+        if (autoEnter)
+          host.ensureComputerMode = async () => {
+            await computerEntry!.ensure();
+          };
+        const enterScope = computerEntry;
         tools = modeTools();
         if (computer) {
+          // One line per run so a later "tool not found" is diagnosable: the resolved
+          // computer model and whether the offered list includes the screen tools.
+          getLogger().info("Pi run tool assembly", {
+            runId: request.runId,
+            botId: request.botId,
+            mode,
+            computerConfigured: true,
+            computerModel: `${computer.config.provider}/${computer.config.id}`,
+            offeredToolCount: tools.length,
+            computerToolsOffered: tools.some((tool) => COMPUTER_MODE_TOOLS.has(tool.label)),
+          });
           fallbackState = mode === "computer" ? computerFallbackState! : mainFallbackState;
           setTarget(activeStreamTarget);
           if (savedMode)

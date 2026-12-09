@@ -13,6 +13,7 @@ import type {
 import { DEFAULT_CONTEXT_STRATEGY } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
 import { batchActions, humanizeToolName, redactSecrets } from "@rakazo/core";
+import { getLogger } from "@rakazo/logging";
 import { MAX_APPROVAL_DETAIL_LENGTH } from "./approval-ask.js";
 import {
   isInternalTermination,
@@ -29,7 +30,7 @@ import { FIND_TOOL, USE_TOOL } from "./builtin.tool-definition.js";
 import { findTools, partitionTools } from "./builtin-tool-bridge.js";
 import { shortenToolResultText } from "./context-selection.js";
 import type { PiAgentRuntimeOptions } from "./pi-runtime.js";
-import { COMPUTER_MODE_TOOLS } from "./pi-runtime-computer-mode.js";
+import { COMPUTER_MODE_TOOLS, computerModeUnavailableMessage } from "./pi-runtime-computer-mode.js";
 import { sanitizeSensitiveText } from "./pi-runtime-errors.js";
 import {
   clipToolResultContent,
@@ -115,7 +116,7 @@ function useToolAgentTool(
           ]),
           response: host.modelResponses,
         });
-        throw new Error(`${name} is not available. Use a name find_tool lists.`);
+        throw new Error(toolUnavailableMessage(name, host));
       }
       const prepared = tool.prepareArguments?.(args ?? {}) ?? args ?? {};
       const validated = validateToolArguments(tool, {
@@ -127,6 +128,30 @@ function useToolAgentTool(
       return tool.execute(toolCallId, validated, signal, onUpdate);
     },
   };
+}
+
+/** What a rejected computer tool tells the model: the one call that recovers the turn. */
+function computerModeRequiredMessage(name: string): string {
+  return `${name} needs computer mode. Call enter_computer_mode first, then retry.`;
+}
+
+/**
+ * Why a use_tool name the model picked is not runnable. A computer tool outside computer
+ * mode is not a missing tool: naming the one call that recovers it keeps the turn moving
+ * instead of sending the model back to find_tool, which is filtered and cannot list it.
+ */
+function toolUnavailableMessage(name: string, host: ToolHost): string {
+  if (COMPUTER_MODE_TOOLS.has(name)) {
+    getLogger().info("Rejected computer tool call outside computer mode", {
+      runId: host.request.runId,
+      botId: host.request.botId,
+      tool: name,
+      mode: "main",
+      reason: "computer-mode-required-via-use_tool",
+    });
+    return computerModeRequiredMessage(name);
+  }
+  return `${name} is not available. Use a name find_tool lists.`;
 }
 
 /** Each tool's definition under the name the model calls it, as toAgentTools exposes it. */
@@ -502,8 +527,52 @@ function toAgentTool(
             host.computerModeAllowed &&
             COMPUTER_MODE_TOOLS.has(tool.name) &&
             !host.computerModeAllowed()
-          )
-            throw new Error("Enter top-level computer mode before using computer tools");
+          ) {
+            // Auto-enter: a browser/screen tool offered in main mode reaches this dispatch, so
+            // run the shared transition (the same one enter_computer_mode runs) and fall through
+            // to the real call with the original arguments. A failure is reported to the model
+            // so it can degrade honestly; it never re-enters on an ordinary tool error, since
+            // this only runs on a mode mismatch. pi-core prepares (and validates) arguments
+            // before execute, so a bad call never gets here.
+            if (!host.ensureComputerMode) {
+              const executionId = JSON.stringify([
+                "pi-tool",
+                host.agentNamespace ?? "main",
+                providerToolCallId(host.providerToolCallIds, toolCallId) ||
+                  `${host.request.runId}:${tool.name}:rejected`,
+              ]);
+              host.queue.push({
+                type: "tool",
+                name: tool.name,
+                args: (params ?? {}) as Record<string, unknown>,
+                executionId,
+                response: host.modelResponses,
+              });
+              getLogger().info("Rejected computer tool call outside computer mode", {
+                runId: host.request.runId,
+                botId: host.request.botId,
+                tool: tool.name,
+                mode: "main",
+                reason: "computer-mode-required",
+              });
+              throw new Error(computerModeRequiredMessage(tool.name));
+            }
+            try {
+              await host.ensureComputerMode();
+            } catch (error) {
+              getLogger().info("Computer mode auto-enter failed", {
+                runId: host.request.runId,
+                botId: host.request.botId,
+                tool: tool.name,
+                reason: error instanceof Error ? error.message : String(error),
+              });
+              throw new Error(
+                computerModeUnavailableMessage(
+                  error instanceof Error ? error.message : String(error),
+                ),
+              );
+            }
+          }
           const args = (params ?? {}) as Record<string, unknown>;
           const keepToolResultWhole = (name: string, callArgs: Record<string, unknown>) =>
             VERBATIM_TOOL_RESULTS.has(name) ||
@@ -799,6 +868,8 @@ export interface ToolHost {
   request: AgentRunRequest;
   activeModel: RuntimeModelTarget;
   computerModeAllowed?: () => boolean;
+  /** Runs the shared enter transition once per run; present only when auto-enter is on. */
+  ensureComputerMode?: () => Promise<void>;
   models: Models;
   model: Model<Api>;
   apiKey: string | undefined;

@@ -1,6 +1,8 @@
+import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import type { ComputerReleaseReason } from "@rakazo/contracts";
 import { Button } from "@rakazo/ui-web";
+import { Undo2 } from "lucide-react";
 
 export function ComputerReleaseActions({
   takeoverRequested,
@@ -11,8 +13,20 @@ export function ComputerReleaseActions({
 }) {
   if (!takeoverRequested) {
     return (
-      <Button type="button" variant="outline" size="sm" onClick={() => void onRelease()}>
-        <Trans>Hand back control</Trans>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="max-[480px]:size-8 max-[480px]:px-0"
+        aria-label={t`Hand back control`}
+        title={t`Hand back control`}
+        data-testid="computer-release-control"
+        onClick={() => void onRelease()}
+      >
+        <Undo2 size={16} strokeWidth={1.8} className="shrink-0" />
+        <Trans>
+          <span className="max-[480px]:hidden">Hand back control</span>
+        </Trans>
       </Button>
     );
   }

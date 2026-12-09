@@ -15,12 +15,15 @@ const stableT = (strings: TemplateStringsArray, ...values: unknown[]) =>
 
 vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
+  Plural: ({ value, one, other }: { value: number; one: string; other: string }) =>
+    (value === 1 ? one : other).replace("#", String(value)),
   useLingui: () => ({ t: stableT }),
 }));
 
 vi.mock("@lingui/core/macro", () => ({
   plural: (count: number, forms: { one: string; other: string }) =>
     (count === 1 ? forms.one : forms.other).replace("#", String(count)),
+  t: (strings: TemplateStringsArray, ...values: unknown[]) => String.raw(strings, ...values),
 }));
 
 vi.mock("../../lib/rpc", () => ({ rpc: {} }));
@@ -124,6 +127,7 @@ function baseProps(messages: readonly ThreadMessage[]): ComponentProps<typeof Tr
     speakingMessageId: null,
     onSpeak: vi.fn(),
     onOpenComputer: vi.fn(),
+    onOpenComputerDock: vi.fn(),
     onReleaseComputer: vi.fn(),
     rpc,
   };
@@ -342,4 +346,32 @@ it("drops the quote pill when an edit removes only one end of the selection", as
 
   expect(window.getSelection()!.getRangeAt(0).collapsed).toBe(false);
   expect(document.querySelector("[data-quote-selection]")).toBeNull();
+});
+
+function stepsMessage(steps: Array<{ label: string; count: number }>): ThreadMessage {
+  return {
+    id: "bot-steps",
+    threadId: "thread",
+    seq: 2,
+    role: "bot",
+    botId: "bot",
+    createdAt: at(2),
+    blocks: [{ kind: "steps", steps }],
+  };
+}
+
+it("renders the steps card by default and names it Steps", () => {
+  const props = baseProps([...history(), stepsMessage([{ label: "Shell", count: 2 }])]);
+  render({ ...props, showToolActivity: true });
+  const card = container.querySelector('[data-testid="tool-activity"]');
+  expect(card).not.toBeNull();
+  const header = card?.querySelector("button[aria-expanded]")?.textContent ?? "";
+  expect(header).toContain("2 steps");
+});
+
+it("renders no steps card when the preference is off", () => {
+  const props = baseProps([...history(), stepsMessage([{ label: "Shell", count: 2 }])]);
+  render({ ...props, showToolActivity: false });
+  expect(container.querySelector('[data-testid="tool-activity"]')).toBeNull();
+  expect(container.querySelector('[data-testid="tool-activity-line"]')).toBeNull();
 });

@@ -17,15 +17,15 @@ export function webManifest() {
   }));
   return {
     id: "/",
-    name: "Rakazo",
-    short_name: "Rakazo",
+    name: "Ocelot",
+    short_name: "Ocelot",
     description: "Your team of always-on agents.",
     start_url: "/",
     scope: "/",
     display: "standalone",
     background_color: webDarkTokens.background,
     theme_color: webDarkTokens.background,
-    // The icons are full-bleed, so the same art also works under a launcher mask.
+    // The icons carry the mark padded on a dark plate, so the cat survives a launcher mask.
     icons: [
       ...icons.map((icon) => ({ ...icon, purpose: "any" })),
       ...icons.map((icon) => ({ ...icon, purpose: "maskable" })),

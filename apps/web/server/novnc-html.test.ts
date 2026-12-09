@@ -109,6 +109,37 @@ describe("noVNC storage shim gate", () => {
     expect("VideoDecoder" in window).toBe(false);
   });
 
+  it("forwards a bare Escape from the screen to the app, but not one that ends a composition", () => {
+    const script = injectNovncStorageShim("<head>").match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
+    const posted: unknown[] = [];
+    const keydowns: ((event: unknown) => void)[] = [];
+    const window = {
+      addEventListener: (type: string, listener: (event: unknown) => void) => {
+        if (type === "keydown") keydowns.push(listener);
+      },
+      parent: { postMessage: (data: unknown) => posted.push(data) },
+    };
+    const document = {
+      documentElement: { classList: { contains: () => false }, getAttribute: () => null },
+      readyState: "loading",
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener() {},
+    };
+    new Function("window", "document", script)(window, document);
+    const press = (init: Record<string, unknown>) =>
+      keydowns[0]?.({ key: "Escape", isComposing: false, keyCode: 27, ...init });
+    press({});
+    expect(posted.filter((data) => (data as { rakazoScreenEscape?: boolean }).rakazoScreenEscape)).toEqual([
+      { rakazoScreenEscape: true },
+    ]);
+    const escapesAfterOne = posted.length;
+    press({ isComposing: true });
+    press({ keyCode: 229 });
+    press({ key: "a" });
+    expect(posted).toHaveLength(escapesAfterOne);
+  });
+
   it("keeps values for the life of the page in both storages", () => {
     const { window } = runShim();
     for (const storage of [window.localStorage, window.sessionStorage]) {
@@ -472,6 +503,83 @@ describe("noVNC frame state report", () => {
     ]);
   });
 
+  it("reports the first canvas draw as painted, before the page is connected", () => {
+    const posted: unknown[] = [];
+    const proto = {
+      putImageData(this: unknown) {
+        return "drawImage-call";
+      },
+      drawImage(this: unknown) {
+        return 0;
+      },
+      fillRect(this: unknown) {
+        return "fillRect-call";
+      },
+    };
+    const window = {
+      parent: { postMessage: (data: unknown) => posted.push(data) },
+      addEventListener() {},
+      CanvasRenderingContext2D: { prototype: proto },
+    };
+    const document = {
+      documentElement: {
+        classList: { contains: () => false },
+        getAttribute: () => null,
+      },
+      readyState: "loading",
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener() {},
+    };
+    const script = injectNovncStorageShim("<head>").match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
+    new Function("window", "document", "MutationObserver", "Object", script)(
+      window,
+      document,
+      class { observe() {} },
+      Object,
+    );
+    expect(posted).toEqual([{ rakazoScreen: "loading" }]);
+    // noVNC's first draw reports itself and still reaches the real method once.
+    expect(proto.drawImage.call(proto)).toBe(0);
+    expect(proto.drawImage.call(proto)).toBe(0);
+    expect(posted).toEqual([{ rakazoScreen: "loading" }, { rakazoScreen: "painted" }]);
+  });
+
+  it("reports a solid first frame drawn with fillRect as painted", () => {
+    const posted: unknown[] = [];
+    const proto = {
+      fillRect(this: unknown) {
+        return "fillRect-call";
+      },
+    };
+    const window = {
+      parent: { postMessage: (data: unknown) => posted.push(data) },
+      addEventListener() {},
+      CanvasRenderingContext2D: { prototype: proto },
+    };
+    const document = {
+      documentElement: {
+        classList: { contains: () => false },
+        getAttribute: () => null,
+      },
+      readyState: "loading",
+      getElementById: () => null,
+      querySelector: () => null,
+      addEventListener() {},
+    };
+    const script = injectNovncStorageShim("<head>").match(/<script>([\s\S]*)<\/script>/)?.[1] ?? "";
+    new Function("window", "document", "MutationObserver", "Object", script)(
+      window,
+      document,
+      class { observe() {} },
+      Object,
+    );
+    // A solid-colour desktop's first frame is a fillRect; it lifts the cover and reaches the real
+    // method once.
+    expect(proto.fillRect.call(proto)).toBe("fillRect-call");
+    expect(posted).toEqual([{ rakazoScreen: "loading" }, { rakazoScreen: "painted" }]);
+  });
+
   it("tells the mobile app's WebView only the state word, never the page's text", () => {
     const p = page({ nativeApp: true });
     p.classes.add("noVNC_connected");
@@ -538,7 +646,7 @@ describe("noVNC frame state report", () => {
     expect(p.posted.at(-1)).toEqual({ rakazoScreen: "failed" });
   });
 
-  it("treats a Rakazo embed page that built its viewer as connecting", () => {
+  it("treats an Ocelot embed page that built its viewer as connecting", () => {
     const p = page({ canvas: true });
     p.mutate();
     expect(p.posted).toEqual([{ rakazoScreen: "loading" }, { rakazoScreen: "connecting" }]);

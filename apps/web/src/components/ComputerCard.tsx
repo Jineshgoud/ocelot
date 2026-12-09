@@ -1,7 +1,7 @@
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
-import type { ComputerReleaseReason, MessageBlock } from "@rakazo/contracts";
+import type { ComputerReleaseReason, ComputerStatus, MessageBlock } from "@rakazo/contracts";
 import {
   TAKEOVER_COMPUTER_DONE_STATE,
   TAKEOVER_COMPUTER_PENDING_STATE,
@@ -234,6 +234,72 @@ function SettledComputerCard({
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** A slim row that opens the docked computer view for a bot's latest run. */
+export function ComputerLivePointer({
+  botId,
+  state,
+  onOpen,
+}: {
+  botId: string | undefined;
+  state: ComputerStatus["state"] | undefined;
+  onOpen: (botId: string | undefined) => void;
+}) {
+  const running = state === "running";
+  const booting = state === "booting";
+  const error = state === "error";
+  const label = running ? (
+    <Trans>Live desktop</Trans>
+  ) : booting ? (
+    <Trans>Starting live desktop…</Trans>
+  ) : error ? (
+    <Trans>Computer ran into an error</Trans>
+  ) : (
+    <Trans>Computer is asleep</Trans>
+  );
+  const action = running ? (
+    <Trans>Watch live</Trans>
+  ) : booting ? (
+    <Trans>Starting…</Trans>
+  ) : error ? (
+    <Trans>Retry</Trans>
+  ) : (
+    <Trans>Wake computer</Trans>
+  );
+  return (
+    <div
+      data-testid="computer-live-pointer"
+      className="w-full rounded-[18px] border border-border bg-muted px-[18px] py-3"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Header />
+        {running ? (
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full bg-warning"
+            style={{ animation: "rkPulse 1.2s ease-in-out infinite" }}
+          />
+        ) : null}
+        <span
+          className="min-w-[8rem] flex-auto basis-auto truncate text-body-lg text-muted-foreground"
+          dir="auto"
+        >
+          {label}
+        </span>
+        <Button
+          type="button"
+          size="default"
+          className="min-h-10 md:min-h-8"
+          data-testid="computer-live-pointer-open"
+          disabled={booting}
+          onClick={() => onOpen(botId)}
+        >
+          {action}
+        </Button>
+      </div>
     </div>
   );
 }

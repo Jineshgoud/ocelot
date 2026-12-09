@@ -8,7 +8,11 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SCREEN_FRAME_LOAD_TIMEOUT_MS, screenFrames } from "../../lib/computer-screen";
+import {
+  SCREEN_FRAME_LOAD_TIMEOUT_MS,
+  SCREEN_FRAME_REPORTED_LOAD_TIMEOUT_MS,
+  screenFrames,
+} from "../../lib/computer-screen";
 
 vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
@@ -25,7 +29,7 @@ vi.mock("../../components/ComputerMaintenanceActions", () => ({
 }));
 
 import type { ComputerState } from "./use-computer";
-import { useComputerControls, useComputerState } from "./use-computer";
+import { headerRunState, useComputerControls, useComputerState } from "./use-computer";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -462,6 +466,62 @@ it("keeps the replaced screen over its successor until that one connects", async
   expect(frames[0]!.dataset.src).toContain("/control/");
 });
 
+it("keeps the cover after connecting until the frame paints, then shows the screen", async () => {
+  await read();
+  await report("connecting");
+  await report("connected");
+  expect(state.screenConnected).toBe(true);
+  // Connecting is not painting: the cover stays until the first frame is drawn.
+  expect(state.screenPainted).toBe(false);
+  await report("painted");
+  expect(state.screenPainted).toBe(true);
+});
+
+it("lifts the cover on a painted frame that lands before the page says connected", async () => {
+  await read();
+  await report("painted");
+  expect(state.screenPainted).toBe(true);
+  expect(state.screenConnected).toBe(false);
+});
+
+it("shows the frame at the load deadline when it reported but never painted", async () => {
+  await read();
+  await report("connecting");
+  // A reported frame gets the longer wait, so a cold desktop is not revealed still black.
+  expect(SCREEN_FRAME_REPORTED_LOAD_TIMEOUT_MS).toBeGreaterThan(SCREEN_FRAME_LOAD_TIMEOUT_MS);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(SCREEN_FRAME_LOAD_TIMEOUT_MS);
+  });
+  // Still covered past the silence budget: the frame has reported.
+  expect(state.screenPainted).toBe(false);
+  expect(state.screenLoadError).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(
+      SCREEN_FRAME_REPORTED_LOAD_TIMEOUT_MS - SCREEN_FRAME_LOAD_TIMEOUT_MS,
+    );
+  });
+  expect(state.screenLoadError).toBeNull();
+  expect(state.screenPainted).toBe(true);
+});
+
+it("ends a silent frame in the load error at the shorter budget", async () => {
+  await read();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(SCREEN_FRAME_LOAD_TIMEOUT_MS);
+  });
+  expect(state.screenLoadError).toBe("Could not connect to the computer screen");
+  expect(state.screenPainted).toBe(false);
+});
+
+it("covers a screen that drops before its first painted frame", async () => {
+  await read();
+  await report("connected");
+  await report("painted");
+  expect(state.screenPainted).toBe(true);
+  await report("disconnected");
+  expect(state.screenPainted).toBe(false);
+});
+
 it("lets this tab's own take or release skip one matching live event", () => {
   state.expectOwnControlEvent("bot-1", "computer.takeover.granted");
   expect(state.isOwnControlEvent("bot-2", "computer.takeover.granted")).toBe(false);
@@ -624,6 +684,7 @@ it("reads no screen for a failed control call of a bot that is no longer shown",
 });
 
 it("closes the computer view on Escape, but not on the Escape that ends an IME composition", async () => {
+  let controls!: ReturnType<typeof useComputerControls>;
   function Controls() {
     state = useComputerState({
       rpc: {} as never,
@@ -631,7 +692,7 @@ it("closes the computer view on Escape, but not on the Escape that ends an IME c
       activeId: undefined,
       activeBotId: { current: undefined },
     });
-    useComputerControls({
+    controls = useComputerControls({
       rpc: {} as never,
       state,
       panel: null,
@@ -659,7 +720,86 @@ it("closes the computer view on Escape, but not on the Escape that ends an IME c
   await press({ isComposing: true });
   await press({ keyCode: 229 });
   expect(state.computerOpen).toBe(true);
+  // Escape steps down: the full view becomes the dock (still mounted), and a second Escape closes it.
+  expect(controls.computerVariant).toBe("full");
   await press();
+  expect(state.computerOpen).toBe(true);
+  expect(controls.computerVariant).toBe("dock");
+  await press();
+  expect(state.computerOpen).toBe(false);
+});
+
+it("closes the dock on the Escape a screen's own frame forwards", async () => {
+  let controls!: ReturnType<typeof useComputerControls>;
+  function Controls() {
+    state = useComputerState({
+      rpc: {} as never,
+      panel: null,
+      activeId: undefined,
+      activeBotId: { current: undefined },
+    });
+    controls = useComputerControls({
+      rpc: {} as never,
+      state,
+      panel: null,
+      active: undefined,
+      bots: [],
+      botsRef: { current: [] },
+      activeBotId: { current: undefined },
+      activeGroupId: { current: undefined },
+      runStatus: undefined,
+      sandboxProvider: undefined,
+      refreshThread: vi.fn(),
+      refreshGroupThread: vi.fn(),
+      onUpgrade: vi.fn(),
+    });
+    return null;
+  }
+  await act(async () => root.render(<Controls />));
+  await act(async () => state.setComputerOpen(true));
+  await act(async () => controls.setComputerVariant("dock"));
+  const forward = () =>
+    act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { rakazoScreenEscape: true } }),
+      );
+    });
+  await forward();
+  expect(state.computerOpen).toBe(false);
+});
+
+it("minimizes with the visible control when the frame holds the keyboard", async () => {
+  let controls!: ReturnType<typeof useComputerControls>;
+  function Controls() {
+    state = useComputerState({
+      rpc: {} as never,
+      panel: null,
+      activeId: undefined,
+      activeBotId: { current: undefined },
+    });
+    controls = useComputerControls({
+      rpc: {} as never,
+      state,
+      panel: null,
+      active: undefined,
+      bots: [],
+      botsRef: { current: [] },
+      activeBotId: { current: undefined },
+      activeGroupId: { current: undefined },
+      runStatus: undefined,
+      sandboxProvider: undefined,
+      refreshThread: vi.fn(),
+      refreshGroupThread: vi.fn(),
+      onUpgrade: vi.fn(),
+    });
+    return null;
+  }
+  await act(async () => root.render(<Controls />));
+  await act(async () => state.setComputerOpen(true));
+  act(() => controls.compactComputer());
+  expect(state.computerOpen).toBe(true);
+  expect(controls.computerVariant).toBe("dock");
+  act(() => controls.compactComputer());
   expect(state.computerOpen).toBe(false);
 });
 
@@ -947,4 +1087,39 @@ it("offers Recover for a computer that failed to boot", async () => {
   await act(async () => state.commitComputer({ state: "error", kind: "browser" } as never));
   const buttons = [...container.querySelectorAll("button")].map((button) => button.textContent);
   expect(buttons).toEqual(["Retry screen", "Recover computer"]);
+});
+
+it("maps the header run state: working paints, finished needs paint, idle otherwise (S3)", () => {
+  const cases = [
+    { running: true, connected: true, painted: true, state: "running", expected: "working-live" },
+    {
+      running: true,
+      connected: true,
+      painted: false,
+      state: "running",
+      expected: "working-connecting",
+    },
+    {
+      running: false,
+      connected: true,
+      painted: true,
+      state: "running",
+      expected: "finished",
+    },
+    // A run that ended before the screen ever painted must not claim a live screen.
+    { running: false, connected: true, painted: false, state: "running", expected: "idle" },
+    { running: false, connected: false, painted: false, state: "running", expected: "idle" },
+    { running: false, connected: false, painted: false, state: "stopped", expected: "idle" },
+  ] as const;
+  for (const row of cases) {
+    expect(
+      headerRunState({
+        running: row.running,
+        screenConnected: row.connected,
+        screenPainted: row.painted,
+        computerState: row.state,
+      }),
+      `${row.running}/${row.connected}/${row.painted}/${row.state}`,
+    ).toBe(row.expected);
+  }
 });

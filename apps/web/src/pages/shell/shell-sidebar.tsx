@@ -1,5 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { Bot, Group, NavLink } from "@rakazo/contracts";
+import type { Bot, Group, NavLink, RunActivityRow } from "@rakazo/contracts";
 import { accountDisplay } from "@rakazo/core";
 import {
   Button,
@@ -86,6 +86,7 @@ export function ShellSidebar({
   openIntegrations,
   openSkills,
   openSpaceChat,
+  onOpenRun,
 }: {
   isMobile: boolean;
   mobileOpen: boolean;
@@ -116,6 +117,7 @@ export function ShellSidebar({
   openIntegrations: () => void;
   openSkills: () => void;
   openSpaceChat: (spaceId: string, path: string) => void;
+  onOpenRun: (run: RunActivityRow) => void;
 }) {
   const { t } = useLingui();
   const {
@@ -286,8 +288,7 @@ export function ShellSidebar({
               filtersId={activityFiltersId}
               onOpenRun={(run) => {
                 setMobileOpen(false);
-                if (run.groupId) navigate(`/app/g/${run.groupId}`);
-                else navigate(`/app/${run.botId}`);
+                onOpenRun(run);
               }}
             />
           ) : (

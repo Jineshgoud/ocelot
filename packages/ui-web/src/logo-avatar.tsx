@@ -6,6 +6,7 @@ import {
   LOGO_AVATAR_VIEWBOX,
   logoAvatarEyeInk,
   logoAvatarTraits,
+  OCELOT_BRAND_COLOR,
 } from "@rakazo/core";
 import { botEyeColor, tokens } from "@rakazo/ui-tokens";
 import type { CSSProperties } from "react";
@@ -13,7 +14,7 @@ import { memo, useId, useMemo } from "react";
 import { useAvatarMotionVisibility } from "./hooks/use-avatar-motion-visibility.js";
 import { useLogoAvatarLayers } from "./hooks/use-logo-avatar-layers.js";
 import { cn } from "./lib/utils.js";
-import { LogoAvatarBody } from "./logo-avatar-body.js";
+import { LogoAvatarBody, LogoAvatarCat } from "./logo-avatar-body.js";
 import "./logo-avatar.css";
 
 /** Generated vector logo renderer. BotAvatar owns set selection and custom images. */
@@ -57,7 +58,10 @@ export const LogoAvatar = memo(function LogoAvatar({
     canMove && visible && !reducedMotion,
     canMove,
   );
-  const eyeInk = logoAvatarEyeInk(traits.color, tokens);
+  /** Brand logo when no bot seed is given (sign-in, app shell): the Ocelot
+   * cat. Bots always carry an identity and keep the generated ghost. */
+  const isBrand = !identity;
+  const eyeInk = logoAvatarEyeInk(isBrand ? OCELOT_BRAND_COLOR : traits.color, tokens);
   return (
     <svg
       ref={ref}
@@ -120,11 +124,19 @@ export const LogoAvatar = memo(function LogoAvatar({
           >
             <g className="logo-avatar-body">
               <g transform={`translate(0 ${LOGO_AVATAR_BODY_Y})`}>
-                <LogoAvatarBody
-                  id={`${id}-${layer.key}`}
-                  color={traits.color}
-                  originalOrange={traits.originalOrange}
-                />
+                {isBrand ? (
+                  <LogoAvatarCat
+                    color={OCELOT_BRAND_COLOR}
+                    originalOrange={false}
+                    detailed={size >= 48}
+                  />
+                ) : (
+                  <LogoAvatarBody
+                    id={`${id}-${layer.key}`}
+                    color={traits.color}
+                    originalOrange={traits.originalOrange}
+                  />
+                )}
                 <g className="logo-avatar-gaze">
                   <g className="logo-avatar-scan">
                     {[eyes.leftCx, eyes.rightCx].map((x, index) => (

@@ -1374,8 +1374,8 @@ msgid "Allow once"
 msgstr "今回のみ許可"
 
 #: apps/web/src/lib/dictation.ts
-msgid "Allow Rakazo to use Speech Recognition and the microphone in System Settings."
-msgstr "システム設定で、Rakazoに音声認識とマイクの使用を許可してください。"
+msgid "Allow Ocelot to use Speech Recognition and the microphone in System Settings."
+msgstr "システム設定で、Ocelotに音声認識とマイクの使用を許可してください。"
 
 #: apps/mobile/lib/call-session.ts
 #: apps/mobile/lib/composer-dictation.ts
@@ -2457,8 +2457,8 @@ msgstr "フォルダを選択"
 
 #: apps/web/src/components/ModelCredits.tsx
 #: apps/web/src/components/SubscriptionGate.tsx
-msgid "Choose how to use Rakazo"
-msgstr "Rakazoの使い方を選択"
+msgid "Choose how to use Ocelot"
+msgstr "Ocelotの使い方を選択"
 
 #. js-lingui-explicit-id
 #: packages/i18n/src/vault.ts
@@ -2906,8 +2906,8 @@ msgstr "AIを接続"
 
 #. js-lingui-explicit-id
 #: packages/i18n/src/run-error.ts
-msgid "Connect your own API key in Models or choose Rakazo credits in Billing."
-msgstr "モデルで自分のAPIキーを接続するか、請求でRakazoクレジットを選択してください。"
+msgid "Connect your own API key in Models or choose Ocelot credits in Billing."
+msgstr "モデルで自分のAPIキーを接続するか、請求でOcelotクレジットを選択してください。"
 
 #: apps/mobile/app/(settings)/bot-template.tsx
 #: apps/mobile/app/(settings)/computers.tsx
@@ -5057,8 +5057,8 @@ msgid "Ends {day}"
 msgstr "{day}に終了"
 
 #: apps/web/src/components/GitHubStarPrompt.tsx
-msgid "Enjoying Rakazo?"
-msgstr "Rakazoを気に入っていただけましたか？"
+msgid "Enjoying Ocelot?"
+msgstr "Ocelotを気に入っていただけましたか？"
 
 #: apps/mobile/lib/user-error.ts
 #: apps/web/src/lib/user-error.ts
@@ -5812,7 +5812,7 @@ msgstr "チームの規模は？"
 #: apps/mobile/app/(settings)/signup-survey.tsx
 #: apps/web/src/components/SignupSurvey.tsx
 msgid "How did you hear about us?"
-msgstr "Rakazoを何で知りましたか？"
+msgstr "Ocelotを何で知りましたか？"
 
 #: apps/mobile/components/routine-schedule-editor.tsx
 #: apps/web/src/pages/RoutineSchedule.tsx
@@ -5830,8 +5830,8 @@ msgstr "確認方法"
 
 #: apps/mobile/app/(settings)/signup-survey.tsx
 #: apps/web/src/components/SignupSurvey.tsx
-msgid "How will you use Rakazo?"
-msgstr "Rakazoをどのように使いますか？"
+msgid "How will you use Ocelot?"
+msgstr "Ocelotをどのように使いますか？"
 
 #: apps/mobile/components/compatible-endpoint-form.tsx
 msgid "http://127.0.0.1:8000/v1"
@@ -7437,8 +7437,8 @@ msgid "Not in {organizationName}. They'll only see this Space."
 msgstr "{organizationName}のメンバーではありません。このスペースのみ表示されます。"
 
 #: apps/web/src/pages/shell/import-status.ts
-msgid "Not in Rakazo's catalog"
-msgstr "Rakazoのカタログにありません"
+msgid "Not in Ocelot's catalog"
+msgstr "Ocelotのカタログにありません"
 
 #: apps/mobile/app/(settings)/integrations.tsx
 #: apps/web/src/pages/plugins/plugin-browse.tsx
@@ -7487,12 +7487,12 @@ msgstr "未送信。タップして再試行"
 
 #: apps/web/src/pages/shell/agent-import-plan.tsx
 #: apps/web/src/pages/shell/import-status.ts
-msgid "Not supported in Rakazo"
-msgstr "Rakazoでは未対応です"
+msgid "Not supported in Ocelot"
+msgstr "Ocelotでは未対応です"
 
 #: apps/web/src/pages/shell/agent-import-plan.tsx
-msgid "Not used by Rakazo"
-msgstr "Rakazoでは使用しません"
+msgid "Not used by Ocelot"
+msgstr "Ocelotでは使用しません"
 
 #: apps/mobile/app/(settings)/integrations.tsx
 #: apps/web/src/components/McpServerHealthLine.tsx
@@ -7718,8 +7718,8 @@ msgstr "ナビゲーションを開く"
 #: apps/web/src/pages/Invite.tsx
 #: apps/web/src/pages/JoinOrganization.tsx
 #: apps/web/src/pages/SharedPage.tsx
-msgid "Open Rakazo"
-msgstr "Rakazo を開く"
+msgid "Open Ocelot"
+msgstr "Ocelot を開く"
 
 #: apps/mobile/lib/composer-dictation.ts
 #: apps/mobile/lib/thread-voice.ts
@@ -7978,8 +7978,8 @@ msgstr "新しいキーを貼り付け"
 
 #: apps/mobile/components/compatible-endpoint-form.tsx
 #: apps/web/src/pages/model-settings/compatible-model-fields.tsx
-msgid "Paste the OpenAI-compatible address from your server. Rakazo adds /v1 if needed."
-msgstr "サーバーのOpenAI互換アドレスを貼り付けてください。必要に応じてRakazoが/v1を追加します。"
+msgid "Paste the OpenAI-compatible address from your server. Ocelot adds /v1 if needed."
+msgstr "サーバーのOpenAI互換アドレスを貼り付けてください。必要に応じてOcelotが/v1を追加します。"
 
 #: apps/web/src/pages/shell/agent-import.tsx
 msgid "Paste the reply"
@@ -8290,17 +8290,17 @@ msgstr "選択範囲を引用"
 #: apps/mobile/app/bot-settings.tsx
 #: apps/web/src/pages/AccountSettingsOverlay.tsx
 #: apps/web/src/pages/shell/avatar-studio-popover.tsx
-msgid "Rakazo"
-msgstr "Rakazo"
+msgid "Ocelot"
+msgstr "Ocelot"
 
 #: apps/mobile/app/(settings)/billing.tsx
 #: apps/web/src/pages/onboarding/use-onboarding-model.ts
-msgid "Rakazo credits"
-msgstr "Rakazoクレジット"
+msgid "Ocelot credits"
+msgstr "Ocelotクレジット"
 
 #: apps/web/src/components/ProviderSettingsForm.tsx
-msgid "rakazo-shared and IDs starting with bot- are reserved for Rakazo."
-msgstr "rakazo-sharedおよびbot-で始まるIDはRakazo用に予約されています。"
+msgid "rakazo-shared and IDs starting with bot- are reserved for Ocelot."
+msgstr "rakazo-sharedおよびbot-で始まるIDはOcelot用に予約されています。"
 
 #: apps/mobile/components/thread/message-row.tsx
 #: apps/web/src/pages/shell/message-hover-actions.tsx
@@ -8346,8 +8346,8 @@ msgid "Recall from banks"
 msgstr "参照するバンク"
 
 #: apps/web/src/components/ProviderSettingsForm.tsx
-msgid "Recall from this peer; save to Rakazo’s own peers."
-msgstr "このピアから呼び出し、Rakazo専用のピアに保存します。"
+msgid "Recall from this peer; save to Ocelot’s own peers."
+msgstr "このピアから呼び出し、Ocelot専用のピアに保存します。"
 
 #: apps/web/src/components/ProviderSettingsForm.tsx
 msgid "Recall only"
@@ -8954,8 +8954,8 @@ msgstr "受信トレイに戻る"
 
 #: apps/web/src/pages/McpOAuthCallback.tsx
 #: apps/web/src/pages/SlackInstallCallback.tsx
-msgid "Return to Rakazo"
-msgstr "Rakazoに戻る"
+msgid "Return to Ocelot"
+msgstr "Ocelotに戻る"
 
 #: apps/web/src/lib/model-connection-preflight.ts
 msgid "Review provider settings and test again."
@@ -9721,13 +9721,13 @@ msgid "Sign in at <0>{0}</0>, then paste the code here."
 msgstr "<0>{0}</0> でサインインし、表示されたコードをここに貼り付けてください。"
 
 #: apps/mobile/app/sign-in.tsx
-msgid "Sign in to continue to Rakazo"
-msgstr "ログインしてRakazoに進む"
+msgid "Sign in to continue to Ocelot"
+msgstr "ログインしてOcelotに進む"
 
 #: apps/mobile/app/sign-in.tsx
 #: apps/web/src/pages/Auth.tsx
-msgid "Sign in to Rakazo"
-msgstr "Rakazoにログイン"
+msgid "Sign in to Ocelot"
+msgstr "Ocelotにログイン"
 
 #: apps/mobile/lib/user-error.ts
 #: apps/web/src/lib/user-error.ts
@@ -9758,8 +9758,8 @@ msgid "Sign up"
 msgstr "新規登録"
 
 #: apps/mobile/app/sign-in.tsx
-msgid "Sign up for Rakazo"
-msgstr "Rakazoに新規登録"
+msgid "Sign up for Ocelot"
+msgstr "Ocelotに新規登録"
 
 #: apps/web/src/pages/PluginsOverlay.tsx
 msgid "Sign-in cancelled. Retry in Manage MCP servers."
@@ -10076,8 +10076,8 @@ msgid "Start recording"
 msgstr "録画を開始"
 
 #: apps/mobile/app/paywall.tsx
-msgid "Start using Rakazo"
-msgstr "Rakazoを使い始める"
+msgid "Start using Ocelot"
+msgstr "Ocelotを使い始める"
 
 #: apps/mobile/app/(settings)/billing.tsx
 #: apps/web/src/components/ModelCredits.tsx
@@ -10393,8 +10393,8 @@ msgid "That isn't a Grok Bot export. Paste the Bot's whole reply."
 msgstr "これはGrok ボットのエクスポートではありません。ボットの返信全体を貼り付けてください。"
 
 #: apps/mobile/lib/endpoint.ts
-msgid "That URL did not look like a Rakazo server"
-msgstr "そのURLはRakazoサーバーではないようです"
+msgid "That URL did not look like an Ocelot server"
+msgstr "そのURLはOcelotサーバーではないようです"
 
 #: apps/mobile/lib/endpoint.ts
 msgid "That URL is missing a host"
@@ -10685,8 +10685,8 @@ msgid "This device"
 msgstr "このデバイス"
 
 #: apps/web/src/lib/agent-import-errors.ts
-msgid "This export is newer than Rakazo can read. Update Rakazo and try again."
-msgstr "このエクスポートは新しすぎてRakazoで読み込めません。Rakazoを更新してもう一度お試しください。"
+msgid "This export is newer than Ocelot can read. Update Ocelot and try again."
+msgstr "このエクスポートは新しすぎてOcelotで読み込めません。Ocelotを更新してもう一度お試しください。"
 
 #: apps/web/src/lib/agent-import-errors.ts
 msgid "This export is too large to import."
@@ -10861,8 +10861,8 @@ msgstr "このスペースには専用の保管庫があります。ボットは
 
 #: apps/mobile/app/(settings)/model-connection.tsx
 #: apps/web/src/pages/model-settings/connection-controls.tsx
-msgid "This subscription sign-in is not available in Rakazo yet. Use a deployment credential or choose another provider."
-msgstr "このサブスクリプションでのログインはRakazoではまだ利用できません。デプロイメントの認証情報を使用するか、別のプロバイダーを選択してください。"
+msgid "This subscription sign-in is not available in Ocelot yet. Use a deployment credential or choose another provider."
+msgstr "このサブスクリプションでのログインはOcelotではまだ利用できません。デプロイメントの認証情報を使用するか、別のプロバイダーを選択してください。"
 
 #: apps/mobile/app/(settings)/bot-template.tsx
 #: apps/web/src/components/bot-templates/bot-templates-dialog.tsx
@@ -11411,8 +11411,8 @@ msgstr "パスワードには保護された入力を使用してください。
 
 #: apps/mobile/app/(settings)/billing.tsx
 #: apps/web/src/components/ModelCredits.tsx
-msgid "Use Rakazo credits"
-msgstr "Rakazoクレジットを使用"
+msgid "Use Ocelot credits"
+msgstr "Ocelotクレジットを使用"
 
 #: apps/mobile/components/space-bots-model.tsx
 msgid "Use space default"
@@ -11644,8 +11644,8 @@ msgstr "おかえりなさい"
 
 #: apps/mobile/app/(settings)/_layout.tsx
 #: apps/web/src/components/SignupSurvey.tsx
-msgid "Welcome to Rakazo"
-msgstr "Rakazoへようこそ"
+msgid "Welcome to Ocelot"
+msgstr "Ocelotへようこそ"
 
 #: apps/web/src/pages/shell/dialogs.tsx
 msgid "What about its memories?"
@@ -11657,8 +11657,8 @@ msgstr "このスペースで何を使えますか？"
 
 #: apps/mobile/app/(settings)/signup-survey.tsx
 #: apps/web/src/components/SignupSurvey.tsx
-msgid "What do you most want Rakazo to help with?"
-msgstr "Rakazoに最も手伝ってほしいことは何ですか？"
+msgid "What do you most want Ocelot to help with?"
+msgstr "Ocelotに最も手伝ってほしいことは何ですか？"
 
 #: apps/web/src/pages/shell/message-cards.tsx
 msgid "What do you want me on first?"

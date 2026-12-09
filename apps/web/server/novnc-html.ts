@@ -72,7 +72,7 @@ export function rewrittenNovncHeaders(headers: IncomingHttpHeaders): IncomingHtt
  * screen's state to the app. Extension content scripts run inside the sandboxed document too;
  * one reading storage throws a SecurityError that noVNC's global error handler would otherwise
  * show in place of the screen. The app cannot see into the frame, so the page posts "loading" as
- * soon as it runs and then follows noVNC's connection classes (which Rakazo's own embed page
+ * soon as it runs and then follows noVNC's connection classes (which Ocelot's own embed page
  * sets as well) and its status bar.
  */
 export function injectNovncStorageShim(
@@ -114,6 +114,26 @@ export function injectNovncStorageShim(
       window.ReactNativeWebView?.postMessage(JSON.stringify({ rakazoScreen }));
     } catch {}
   };
+  // noVNC repaints its canvas at once on the first update, even before the page is "connected".
+  // Reporting the first draw lets the app keep its cover until a frame is actually on screen
+  // instead of the black page it would otherwise show while the desktop starts.
+  let painted = false;
+  const reportPainted = () => {
+    if (painted) return;
+    painted = true;
+    try {
+      window.parent.postMessage({ rakazoScreen: "painted" }, "*");
+    } catch {}
+  };
+  // Keys typed into the screen never bubble to the app, so a bare Escape would go to the remote
+  // desktop and leave the app's dock open. Forward that one key only, so the app can step its view
+  // down; a composing Escape belongs to an input method and stays put.
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+    try {
+      window.parent.postMessage({ rakazoScreenEscape: true }, "*");
+    } catch {}
+  }, true);
   // A reconnected screen takes the keyboard back when the app asks; nothing else is accepted.
   window.addEventListener("message", (event) => {
     const data = event.data;
@@ -131,7 +151,7 @@ export function injectNovncStorageShim(
     } catch {}
   });
   // The mobile app types through window.rakazoComputerKeyboard and treats its presence as "ready".
-  // Rakazo's own embed page installs that bridge itself, in the same run that builds the canvas; a
+  // Ocelot's own embed page installs that bridge itself, in the same run that builds the canvas; a
   // stock noVNC page has none, so the app's keys would wait for it forever. This one hands keys to
   // noVNC's canvas, where its keyboard handler sends them. noVNC builds the canvas before it
   // connects and ignores keys until then, so on a page that sets noVNC's connection classes the
@@ -176,7 +196,7 @@ export function injectNovncStorageShim(
     };
   };
   let last = "";
-  // Pages that never set noVNC's classes (older Rakazo embed images) still build their viewer
+  // Pages that never set noVNC's classes (older Ocelot embed images) still build their viewer
   // canvas, which is as far as they can be followed.
   let classed = false;
   const sync = () => {
@@ -190,6 +210,10 @@ export function injectNovncStorageShim(
     const connected = root.classList.contains("noVNC_connected");
     if (connecting || connected) classed = true;
     installKeys(connected, classed);
+    // Only look for a first paint while the cover is still up; once painted this scan is wasted
+    // work on every state change. The backup is not gated on the connected class, so a canvas
+    // drawn before the page signalled its connection still lifts the cover.
+    if (!painted && canvasDrawn()) reportPainted();
     const state = connected
       ? "connected"
       : failure !== null || statusError
@@ -215,6 +239,35 @@ export function injectNovncStorageShim(
       childList: true,
       subtree: true,
     });
+  };
+  // Patch the canvas drawing calls so the first draw reports itself. A page that never draws
+  // (an empty desktop, or another client) simply never sends "painted".
+  try {
+    const proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
+    for (const name of ["putImageData", "drawImage", "fillRect"]) {
+      const original = proto && proto[name];
+      if (typeof original !== "function") continue;
+      proto[name] = function (...args) {
+        try {
+          reportPainted();
+        } catch {}
+        return original.apply(this, args);
+      };
+    }
+  } catch {}
+  // A canvas already drawn before the patch, such as one restored from a cached page, still reads
+  // as painted once it holds any non-black pixel.
+  const canvasDrawn = () => {
+    try {
+      const canvas = document.querySelector("#screen canvas, #noVNC_container canvas, canvas");
+      const context = canvas && canvas.getContext && canvas.getContext("2d");
+      const data = context && context.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (!data) return false;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 8 || data[i + 1] > 8 || data[i + 2] > 8) return true;
+      }
+    } catch {}
+    return false;
   };
   report("loading");
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", observe);

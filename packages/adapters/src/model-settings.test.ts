@@ -328,6 +328,29 @@ describe("connectionModelSettings", () => {
     expect(connectionModelSettings(secret, "zai", "glm-5.3")).toEqual({ maxTokens: 2_048 });
   });
 
+  it("caps a Mistral model the catalog does not describe at eight images", () => {
+    const secret = withModelSettings(parseModelSecret(KEY), LISTED_ONLY, { maxTokens: 4_000 });
+    expect(connectionModelSettings(secret, "mistral", LISTED_ONLY)).toEqual({
+      maxTokens: 4_000,
+      maxImagesPerPrompt: 8,
+    });
+  });
+
+  it("keeps an explicit image limit on a Mistral connection over the cap", () => {
+    const secret = withModelSettings(parseModelSecret(KEY), LISTED_ONLY, { maxImagesPerPrompt: 3 });
+    expect(connectionModelSettings(secret, "mistral", LISTED_ONLY)).toEqual({
+      maxImagesPerPrompt: 3,
+    });
+  });
+
+  it("caps only Mistral connections", () => {
+    const secret = withModelSettings(parseModelSecret(KEY), LISTED_ONLY, {});
+    expect(connectionModelSettings(secret, "zai", LISTED_ONLY)).toEqual({});
+    expect(connectionModelSettings(secret, "mistral", LISTED_ONLY)).toEqual({
+      maxImagesPerPrompt: 8,
+    });
+  });
+
   it("keeps the catalog's image and thinking answer for models it knows", () => {
     const secret = withModelSettings(parseModelSecret(KEY), "glm-5.3", {
       images: true,

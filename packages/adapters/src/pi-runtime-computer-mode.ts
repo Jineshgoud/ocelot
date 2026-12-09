@@ -24,6 +24,71 @@ export const COMPUTER_MODE_TOOLS = new Set([
   "user_computer_act",
 ]);
 
+/**
+ * The browser and screen tools offered in main mode so a direct call reaches the adapter's
+ * dispatch, where it auto-enters computer mode. `browser_snapshot` is the companion a
+ * navigation needs to read the page; the other five stay filtered (they are entered for via
+ * `enter_computer_mode`).
+ */
+export const AUTO_ENTER_TOOLS = new Set([
+  "browser_navigate",
+  "browser_snapshot",
+  "browser_act",
+  "computer_observe",
+  "computer_act",
+]);
+
+/** Rollback switch for fix4-1: unset or "1" auto-enters, "0" filters all ten tools as before. */
+export function autoEnterComputerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AUTO_ENTER_COMPUTER !== "0";
+}
+
+export type AutoEnterOutcome = "entered" | "unavailable";
+
+/** Per-run entry state: one in-flight promise or a cached failure. */
+export class ComputerModeEntry {
+  private flight: Promise<AutoEnterOutcome> | undefined;
+  private failure: Error | undefined;
+
+  constructor(
+    private readonly enter: () => Promise<void>,
+    private readonly inComputerMode: () => boolean,
+  ) {}
+
+  /** Failures are cached for the whole run: no retries, no repeated provisioning. */
+  async ensure(): Promise<AutoEnterOutcome> {
+    // Read the LIVE mode, never a cached flag: a restored checkpoint may already be in mode.
+    if (this.inComputerMode()) return "entered";
+    if (this.failure) throw this.failure;
+    // A parallel batch calls this at once; every caller awaits the SAME in-flight entry.
+    if (!this.flight) {
+      const flight = (async (): Promise<AutoEnterOutcome> => {
+        try {
+          await this.enter();
+          return "entered";
+        } catch (error) {
+          const failure =
+            error instanceof Error ? error : new Error(String(error ?? "unknown error"));
+          this.failure = failure;
+          return "unavailable";
+        }
+      })();
+      this.flight = flight;
+      flight.finally(() => {
+        if (this.flight === flight) this.flight = undefined;
+      });
+    }
+    await this.flight;
+    if (this.failure) throw this.failure;
+    return "entered";
+  }
+}
+
+/** What the model is told when auto-enter could not start the computer target. */
+export function computerModeUnavailableMessage(reason: string): string {
+  return `Computer mode could not start (${reason}). The browser tools are unavailable in this run. Continue with web_fetch or tell the user.`;
+}
+
 export function computerSelection(config: AgentRunModel): ComputerModeSelection {
   return {
     provider: config.provider,
@@ -99,6 +164,7 @@ export function computerTransitionTool(
   mode: "main" | "computer",
   transition: () => void | Promise<void>,
   signal: AbortSignal,
+  enter?: ComputerModeEntry,
 ): AgentTool {
   const entering = mode === "main";
   const field = entering ? "goal" : "summary";
@@ -111,7 +177,10 @@ export function computerTransitionTool(
     executionMode: "sequential",
     execute: async (_id, args) => {
       signal.throwIfAborted();
-      await transition();
+      // Entering joins the same per-run entry the auto-enter guard uses, so a batch that also
+      // carries a browser call makes one transition; leaving always switches back.
+      if (entering && enter) await enter.ensure();
+      else await transition();
       return {
         content: [{ type: "text", text: String((args as Record<string, unknown>)[field]) }],
         details: {},

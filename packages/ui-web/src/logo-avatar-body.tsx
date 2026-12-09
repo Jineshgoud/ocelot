@@ -4,6 +4,15 @@ import {
   LOGO_RIGHT_HAND_PATH,
   LOGO_AVATAR_LIGHTING as lighting,
   logoAvatarPaint,
+  OCELOT_EAR_LEFT_PATH,
+  OCELOT_EAR_RIGHT_PATH,
+  OCELOT_HEAD_PATH,
+  OCELOT_INK,
+  OCELOT_MUZZLE_LEFT_PATH,
+  OCELOT_MUZZLE_RIGHT_PATH,
+  OCELOT_NOSE_PATH,
+  OCELOT_SPOTS,
+  OCELOT_WHISKER_PATHS,
 } from "@rakazo/core";
 import { memo } from "react";
 
@@ -204,6 +213,52 @@ export const LogoAvatarBody = memo(function LogoAvatarBody({
         <path d={LOGO_LEFT_HAND_PATH} fill={`url(#hand-left-light-${id})`} />
         <path d={LOGO_RIGHT_HAND_PATH} fill={`url(#hand-right-light-${id})`} />
       </g>
+    </g>
+  );
+});
+
+/** Ocelot brand cat: flat orange head, darker inner ears, dark nose.
+ * Rendered when no bot seed (identity) is given — the sign-in / brand
+ * logo. Bots keep the generated ghost body. `detailed` adds spots,
+ * muzzle lines and whiskers at larger sizes; the small variant drops them
+ * so the mark stays readable at 16px. */
+export const LogoAvatarCat = memo(function LogoAvatarCat({
+  color,
+  originalOrange,
+  detailed,
+}: {
+  color: string;
+  originalOrange: boolean;
+  detailed: boolean;
+}) {
+  const paint = logoAvatarPaint(color, originalOrange);
+  return (
+    <g className="logo-avatar-art logo-avatar-cat">
+      <path d={OCELOT_HEAD_PATH} fill={paint.base} />
+      <path d={OCELOT_EAR_LEFT_PATH} fill={paint.deep} />
+      <path d={OCELOT_EAR_RIGHT_PATH} fill={paint.deep} />
+      {detailed
+        ? OCELOT_SPOTS.map((spot) => (
+            <ellipse
+              key={`${spot.cx}-${spot.cy}`}
+              cx={spot.cx}
+              cy={spot.cy}
+              rx={spot.rx}
+              ry={spot.ry}
+              fill={paint.deep}
+            />
+          ))
+        : null}
+      <path d={OCELOT_NOSE_PATH} fill={OCELOT_INK} />
+      {detailed ? (
+        <g fill="none" stroke={OCELOT_INK} strokeWidth={1.4} strokeLinecap="round" opacity={0.75}>
+          <path d={OCELOT_MUZZLE_LEFT_PATH} />
+          <path d={OCELOT_MUZZLE_RIGHT_PATH} />
+          {OCELOT_WHISKER_PATHS.map((d) => (
+            <path key={d} d={d} />
+          ))}
+        </g>
+      ) : null}
     </g>
   );
 });

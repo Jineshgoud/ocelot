@@ -1,15 +1,104 @@
-# Ocelot
+<p align="center">
+  <img src="./apps/web/public/ocelot.svg" alt="Ocelot" width="96">
+</p>
 
-![Ocelot](./docs/ocelot-hero.jpg)
+<h1 align="center">Ocelot</h1>
 
-### Agents that run on your metal.
+<p align="center"><strong>Agents that run on your metal.</strong></p>
 
-Most agent products are a chat box you rent from someone else: their model, their computer,
-their memory, their bill. Ocelot is the opposite shape — the entire stack, in a repo you can
-run. Your model keys. Your sandboxes. Your database. Your phone.
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-f97316.svg" alt="License: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/run_on-your_metal-0ea5e9.svg" alt="Runs on your metal">
+  <img src="https://img.shields.io/badge/Node-%5E22%20%7C%20%5E24%20%7C%2026-339933.svg" alt="Node">
+  <img src="https://img.shields.io/badge/pnpm-9.15-F69220.svg" alt="pnpm">
+  <img src="https://img.shields.io/badge/Postgres-18-336791.svg" alt="Postgres 18">
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6.svg" alt="TypeScript">
+</p>
 
-Bring your own model, bring your own computer, or run the whole thing offline on a laptop
-with Postgres in Docker. Nothing about the product assumes you are someone else's tenant.
+<p align="center">
+  <img src="./docs/ocelot-starsky.png" alt="Ocelot under the stars" width="100%">
+</p>
+
+<p align="center"><em>Your model. Your computer. Your control.</em></p>
+
+Most agent products are a chat box you rent from someone else: their model, their computer, their memory, their bill. Ocelot is the opposite shape. The entire stack, in a repo you can run. Your model keys. Your sandboxes. Your database. Your phone.
+
+Bring your own model, bring your own computer, or run the whole thing on a laptop with Postgres in Docker. Nothing about the product assumes you are someone else's tenant.
+
+## How it hangs together
+
+```mermaid
+flowchart TB
+    subgraph Surfaces["Your surfaces"]
+        Phone["Phone<br>Expo · iOS + Android"]
+        Desktop["Desktop<br>Electron"]
+        Web["Web<br>apps/web"]
+        Chat["Chat<br>Slack · Telegram · WhatsApp · iMessage"]
+    end
+    API["apps/api<br>ORPC endpoints"]
+    Worker["apps/worker<br>background runs"]
+    Core["packages/core<br>threads · runs · approvals"]
+    Adapters["packages/adapters<br>models · computers · chat"]
+    DB["packages/db<br>Prisma + Postgres 18"]
+    Memory["packages/memory<br>recall over time"]
+    Supervisor["supervisor<br>computer sandboxes"]
+    Computer["Computer<br>the agent sees and controls"]
+
+    Phone --> API
+    Desktop --> API
+    Web --> API
+    Chat --> API
+    API --> Core
+    API --> Adapters
+    Worker --> Core
+    Worker --> Adapters
+    Core --> DB
+    Adapters --> DB
+    Adapters --> Memory
+    Adapters --> Supervisor
+    Supervisor --> Computer
+
+    classDef surface fill:#fff7ed,stroke:#f97316,stroke-width:2px,color:#7c2d12
+    classDef api fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef pkg fill:#f5f3ff,stroke:#7c3aed,stroke-width:2px,color:#4c1d95
+    classDef data fill:#ecfdf5,stroke:#059669,stroke-width:2px,color:#064e3b
+    classDef comp fill:#fdf2f8,stroke:#db2777,stroke-width:2px,color:#831843
+    class Phone,Desktop,Web,Chat surface
+    class API,Worker api
+    class Core,Adapters pkg
+    class DB,Memory data
+    class Supervisor,Computer comp
+```
+
+One API, four surfaces, no feature forks. Your agent does not live in a browser tab. It answers in Slack, keeps working in the background while your laptop is shut, and shows the same thread wherever you open it.
+
+## How a run works
+
+```mermaid
+flowchart LR
+    You["You<br>send a message"] --> Think["Model thinks<br>DeepSeek · GLM · any provider"]
+    Think --> Act["Tools act<br>browse · run · edit"]
+    Act --> See["Computer screen<br>live view"]
+    See --> Think
+    Act --> Gate["Approval gate<br>big moves only"]
+    Gate --> Done["Done<br>answer, steps, files"]
+    Think --> Done
+
+    classDef you fill:#fff7ed,stroke:#f97316,stroke-width:2px,color:#7c2d12
+    classDef brain fill:#f5f3ff,stroke:#7c3aed,stroke-width:2px,color:#4c1d95
+    classDef act fill:#eff6ff,stroke:#2563eb,stroke-width:2px,color:#1e3a8a
+    classDef screen fill:#fdf2f8,stroke:#db2777,stroke-width:2px,color:#831843
+    classDef gate fill:#fefce8,stroke:#ca8a04,stroke-width:2px,color:#713f12
+    classDef done fill:#ecfdf5,stroke:#059669,stroke-width:2px,color:#064e3b
+    class You you
+    class Think brain
+    class Act act
+    class See screen
+    class Gate gate
+    class Done done
+```
+
+The model thinks, acts through tools, and watches the computer screen it controls. You see the thinking and every step as it happens, and anything consequential waits for your approval first.
 
 ## What I changed vs upstream Rakazo
 
@@ -29,8 +118,6 @@ Ocelot started as a fork of [elie222/rakazo](https://github.com/elie222/rakazo).
 
 ## Windows into the same brain
 
-One API, four surfaces, no feature forks:
-
 | Surface | What it gives you |
 |---|---|
 | **Web** (`apps/web`) | The full workspace — threads, runs, approvals, files |
@@ -38,44 +125,21 @@ One API, four surfaces, no feature forks:
 | **Phone** (`apps/mobile`) | Expo client for iOS and Android |
 | **Chat** (`packages/adapters`) | Slack, Telegram, WhatsApp and iMessage, as first-class transport |
 
-Your agent doesn't live in a browser tab. It answers in Slack, keeps working in the
-background while your laptop is shut, and shows the same thread wherever you open it.
-
 ## What makes it different
 
-**The computer is pluggable, not implied.** Agents need somewhere to run. Ocelot treats that
-as an interface: Boxd, Boat, E2B desktops, Aliyun ECS/AppStream, or a local Docker sandbox.
-Swap the provider, keep the agent. Nothing is welded to one vendor's VM.
+**The computer is pluggable, not implied.** Agents need somewhere to run. Ocelot treats that as an interface: Boxd, Boat, E2B desktops, Aliyun ECS/AppStream, or a local Docker sandbox. Swap the provider, keep the agent. Nothing is welded to one vendor's VM.
 
-**Approval is architecture, not a checkbox.** Every consequential action can route through
-`action-approval` — there's an effect-key system so a retried action can't be double-applied,
-agent verification, and an explicit AI-consent layer with an audit trail. Content can be
-encrypted with your own KMS keys. Read [`docs/approvals.md`](docs/approvals.md) and
-[`docs/agent-verification.md`](docs/agent-verification.md) — the thinking is documented, not
-buried.
+**Approval is architecture, not a checkbox.** Every consequential action can route through `action-approval`. There is an effect-key system so a retried action can't be double-applied, agent verification, and an explicit AI-consent layer with an audit trail. Content can be encrypted with your own KMS keys. Read [`docs/approvals.md`](docs/approvals.md) and [`docs/agent-verification.md`](docs/agent-verification.md). The thinking is documented, not buried.
 
-**It is actually operable.** Not "works on my machine" — there are forty-odd operator docs
-covering production deploys, backups, observability, secret managers (Infisical), fleet
-management, restricted networks, and upgrading. That's the difference between a demo and
-something you can leave running on a Tuesday night.
+**It is actually operable.** Not "works on my machine". There are forty-odd operator docs covering production deploys, backups, observability, secret managers (Infisical), fleet management, restricted networks, and upgrading. That is the difference between a demo and something you can leave running on a Tuesday night.
 
-## How it hangs together
+## What this fork adds
 
-```
-    phone          desktop           web            Slack / Telegram / WhatsApp / iMessage
-      │               │               │                            │
-      └───────────────┴───────┬───────┴────────────────────────────┘
-                              │
-                     ┌────────▼─────────┐
-                     │     apps/api     │  ORPC endpoints
-                     │  apps/worker     │  background runs
-                     └────────┬─────────┘
-                              │
-        ┌─────────────┬───────┴────────┬──────────────┐
-   packages/core  packages/adapters  packages/db   packages/memory
-   threads, runs  models, computers,  Prisma + pg   recall over time
-   approvals      chat, integrations
-```
+On top of the upstream platform, Ocelot adds three things that change how it feels to use:
+
+- **Your configured model wins.** Model resolution prefers the connection you set up, so the bot runs on the model you chose.
+- **Optimistic send.** Your message appears the moment you send it, instead of waiting for the round trip.
+- **Thinking, out in the open.** A live thinking state with an elapsed timer, a steps panel that stays collapsed until you tap it, and the computer screen docked beside the chat. You can watch the agent work, resize the screen with a drag handle, and minimize it instead of losing it.
 
 ## Sixty seconds to running
 
@@ -104,10 +168,7 @@ pnpm dev                  # web + api + worker, together
 
 ## Beyond the chat loop
 
-`docs/` reads like the product itself: **memory** that persists across sessions, **routines**
-for scheduled work, **skills** and **plugins** to extend the agent, **spaces** and **groups**
-for multi-agent and multi-human setups, **voice and calls**, **fleet management** for running
-many agents, and **import-an-agent** for bringing one over from elsewhere.
+`docs/` reads like the product itself: **memory** that persists across sessions, **routines** for scheduled work, **skills** and **plugins** to extend the agent, **spaces** and **groups** for multi-agent and multi-human setups, **voice and calls**, **fleet management** for running many agents, and **import-an-agent** for bringing one over from elsewhere.
 
 ## Scripts
 
@@ -123,11 +184,12 @@ many agents, and **import-an-agent** for bringing one over from elsewhere.
 
 ## Where to read next
 
-Start with [`docs/getting-started.md`](docs/getting-started.md), then
-[`docs/computer.md`](docs/computer.md) for the sandbox model and
-[`docs/self-host-production.md`](docs/self-host-production.md) when you're ready to make it
-permanent.
+Start with [`docs/getting-started.md`](docs/getting-started.md), then [`docs/computer.md`](docs/computer.md) for the sandbox model and [`docs/self-host-production.md`](docs/self-host-production.md) when you're ready to make it permanent.
 
 ---
+
+## Built on Rakazo
+
+Ocelot is built on the open-source [Rakazo](https://github.com/elie222/rakazo) platform, forked and rebranded under the Apache License 2.0. The upstream work is credited in [`NOTICE`](NOTICE), and the changes this fork makes are listed in [`OCELOT.md`](OCELOT.md).
 
 Apache License 2.0 — see [`LICENSE`](LICENSE), [`NOTICE`](NOTICE) and [`OCELOT.md`](OCELOT.md).

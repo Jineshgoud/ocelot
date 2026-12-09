@@ -1,13 +1,18 @@
 import { useLingui } from "@lingui/react/macro";
-import { Spinner } from "@rakazo/ui-web";
 
-/** A whole-page wait. The spinner fades in late, so a quick load paints nothing in between. */
+/** A whole-page wait. The Ocelot cat spins while the page loads and fades in
+ * late, so a quick load paints nothing in between. Reduced-motion users get
+ * a static cat. */
 export function PageLoading(props: React.ComponentPropsWithoutRef<"div">) {
   const { t } = useLingui();
   return (
     <div className="grid h-full place-items-center bg-background" {...props}>
       <span className="animate-in fade-in-0 fill-mode-both delay-500 duration-300 motion-reduce:animate-none">
-        <Spinner className="size-5 text-muted-foreground" aria-label={t`Loading…`} />
+        <img
+          src="/ocelot.svg"
+          alt={t`Loading…`}
+          className="size-12 animate-spin motion-reduce:animate-none"
+        />
       </span>
     </div>
   );

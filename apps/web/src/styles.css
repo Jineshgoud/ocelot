@@ -98,6 +98,27 @@ body,
   }
 }
 
+@keyframes rkDockIn {
+  from {
+    opacity: 0.85;
+    transform: translateY(12%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.rk-dock-in {
+  animation: rkDockIn 200ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rk-dock-in {
+    animation: none;
+  }
+}
+
 /* A page prints alone and light: the app under an open page, its popups and its backdrop stay
    off the paper, and the paper stays white past the page's end, whatever the app's theme. */
 @media print {

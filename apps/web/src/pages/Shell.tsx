@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type {
   AgentSkillCatalogEntry,
   Bot,
+  RunActivityRow,
   SpaceMemoryConfig,
   ThreadMessage,
   VoiceStatus,
@@ -97,7 +98,14 @@ import { useChatRead } from "./shell/use-chat-read";
 import { useChatSnooze } from "./shell/use-chat-snooze";
 import { useComposerActions } from "./shell/use-composer-actions";
 import { useComposerMentions } from "./shell/use-composer-mentions";
-import { useComputerControls, useComputerState } from "./shell/use-computer";
+import { ComputerFullMinimizeFallback } from "./shell/computer-full-minimize-fallback";
+import {
+  headerRunState as headerRunStateFor,
+  type HeaderRunState,
+  useComputerControls,
+  useComputerState,
+} from "./shell/use-computer";
+import { useFocusEmpty } from "./shell/use-focus-empty";
 import { useMessageJump } from "./shell/use-message-jump";
 import { useMobileSidebar } from "./shell/use-mobile-sidebar";
 import { usePaletteActions } from "./shell/use-palette-actions";
@@ -119,6 +127,9 @@ import type { SettingsSection } from "./shell-overlay";
 
 const NO_AGENT_SKILLS: AgentSkillCatalogEntry[] = [];
 const NO_PROVIDERS: string[] = [];
+
+/** How long a run jump waits for its target to land before the request is retired. */
+const FOCUS_REQUEST_TIMEOUT_MS = 10_000;
 
 export function ShellPage() {
   // A new key per space switch, so nothing from the previous space survives it.
@@ -297,6 +308,19 @@ function SpaceShell() {
   activeGroupId.current = groupId;
   const computerState = useComputerState({ rpc, panel, activeId: active?.id, activeBotId });
   const { computer, computerOpen, setComputerOpen, booting, commitComputer } = computerState;
+  const [computerRunId, setComputerRunId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ runId: string; nonce: number } | null>(null);
+  const focusRunId = focusRequest?.runId ?? null;
+  const focusTargetRef = useRef<{ botId?: string; groupId?: string } | null>(null);
+  const jumpedRunRef = useRef<string | null>(null);
+  const focusRunThreadRef = useRef<string | null>(null);
+  // Runs the reader jumped to, held open across the live→done flip so a run that ends after the
+  // jump keeps its card open (the phase remount drops the disclosure's own latch). Per chat.
+  const [focusLatchedRunIds, setFocusLatchedRunIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const focusRequestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusEmptyAckRef = useRef<string | null>(null);
   const [cleaningUpDisk, setCleaningUpDisk] = useState(false);
   const dismissDiskWarning = (botId: string) => {
     const current = computerState.computerRef.current;
@@ -708,6 +732,23 @@ function SpaceShell() {
     editRoutine,
     resetRoutineTarget,
   });
+  // The stepless-run jump retires the focus request it lands on; the empty-state id is held
+  // separately so "This run called no tools" is not dead once the request is cleared (B3).
+  const { focusEmpty, setFocusEmptyRunId } = useFocusEmpty({
+    focusRequest,
+    focusRunId,
+    snapshot,
+    focusRunThreadRef,
+    jumpedRunRef,
+    focusEmptyAckRef,
+    setFocusRequest,
+    jumpToReplyMessage,
+  });
+  const liveRun = snapshot?.run ?? snapshot?.activeRuns?.[0] ?? null;
+  // The dock floats over the chat column between the transcript and the composer, so the transcript
+  // gets bottom padding for it only while docked; the composer stays where it is.
+  const [dockHeightPx, setDockHeightPx] = useState(0);
+  const onDockResize = useCallback((height: number) => setDockHeightPx(height), []);
   const computerControls = useComputerControls({
     rpc,
     state: computerState,
@@ -722,8 +763,90 @@ function SpaceShell() {
     refreshThread,
     refreshGroupThread: (id) => refreshGroupThreadRef.current(id),
     onUpgrade: () => openSettings("billing"),
+    liveRunId: liveRun?.id ?? null,
+    liveRunBotId: liveRun?.botId ?? null,
   });
   const { computerBot, openComputer } = computerControls;
+  useLayoutEffect(() => {
+    // A full-view transition lands a new layout that visualViewport does not always report, so
+    // re-read the viewport geometry once it is in the DOM (dock keeps its own geometry).
+    if (computerOpen && computerControls.computerVariant === "full")
+      computerState.syncComputerViewport();
+  }, [computerOpen, computerControls.computerVariant, computerState.syncComputerViewport]);
+  // Taking control / starting from the dock goes fullscreen by design: the dock is
+  // view-only, so taking control needs the full view. See the overlay call sites.
+  const parseMs = (s?: string | null) => {
+    const n = s ? Date.parse(s) : NaN;
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const runStartedAtMs = parseMs(liveRun?.startedAt) ?? parseMs(liveRun?.createdAt);
+  const computerRunActive = Boolean(
+    liveRun &&
+      isActive(liveRun.status) &&
+      computerState.computer?.botId === active?.id &&
+      liveRun.botId === computerState.computer?.botId &&
+      (computerState.computer?.busyBotName || snapshot?.computer?.busyBotName),
+  );
+  useEffect(() => {
+    if (computerRunActive && liveRun) setComputerRunId(liveRun.id);
+  }, [computerRunActive, active?.id, groupId, liveRun]);
+  // The overlay header's run state, wider than the narrow `computerRunActive` above: any working
+  // run in the thread counts, and the connection state is part of the same line so the header
+  // never claims "live" while the pane still says "Connecting…". An ended run that never painted
+  // reads the static label instead of falsely claiming a live screen (S3).
+  const headerRunState: HeaderRunState = headerRunStateFor({
+    running: composerRunning || workingRuns.length > 0,
+    screenConnected: computerState.screenConnected,
+    screenPainted: computerState.screenPainted,
+    computerState: computer?.state,
+  });
+  // One reset for a chat switch: always drop the run pointer, and clear the focus
+  // request only when the chat we land on is not the request's target. The old
+  // unconditional focus reset wiped a request in the same commit as openRun's navigate.
+  useEffect(() => {
+    setComputerRunId(null);
+    const target = focusTargetRef.current;
+    const onTarget = target
+      ? target.groupId
+        ? groupId === target.groupId
+        : active?.id === target.botId
+      : false;
+    if (!onTarget) setFocusRequest(null);
+    setFocusEmptyRunId(null);
+    setFocusLatchedRunIds(new Set());
+  }, [active?.id, groupId]);
+  const focusLatched = useCallback((runId: string) => {
+    setFocusLatchedRunIds((prev) => (prev.has(runId) ? prev : new Set(prev).add(runId)));
+  }, []);
+  const clearFocusRequest = useCallback(() => {
+    if (focusRequestTimerRef.current) {
+      clearTimeout(focusRequestTimerRef.current);
+      focusRequestTimerRef.current = null;
+    }
+    setFocusRequest(null);
+  }, []);
+  const onFocusLatched = useCallback(
+    (runId: string) => {
+      focusLatched(runId);
+      clearFocusRequest();
+    },
+    [focusLatched, clearFocusRequest],
+  );
+  // A run with no steps block cannot mark the landing itself, so its jump effect retires the
+  // request; this timeout only backs up one that never lands (its target never mounts).
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusEmptyAckRef.current === focusRequest.runId) return;
+    const request = focusRequest;
+    const timer = setTimeout(() => {
+      setFocusRequest((current) => (current?.nonce === request.nonce ? null : current));
+    }, FOCUS_REQUEST_TIMEOUT_MS);
+    focusRequestTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (focusRequestTimerRef.current === timer) focusRequestTimerRef.current = null;
+    };
+  }, [focusRequest]);
   const composer = useComposerActions({
     rpc,
     pageSession: pages.session,
@@ -789,6 +912,22 @@ function SpaceShell() {
   });
 
   const openBot = useCallback((id: string) => navigate(`/app/${id}`), [navigate]);
+  const openRun = useCallback(
+    (run: RunActivityRow) => {
+      // Never navigate to /app/undefined: a run with no chat has nowhere to land.
+      if (!run.botId && !run.groupId) return;
+      if (run.groupId) navigate(`/app/g/${run.groupId}`);
+      else navigate(`/app/${run.botId}`);
+      focusRunThreadRef.current = run.threadId;
+      focusTargetRef.current = { botId: run.botId ?? undefined, groupId: run.groupId ?? undefined };
+      jumpedRunRef.current = null;
+      focusEmptyAckRef.current = null;
+      setFocusEmptyRunId(null);
+      // The nonce makes a same-run re-click re-fire the jump effect.
+      setFocusRequest({ runId: run.runId, nonce: Date.now() });
+    },
+    [navigate],
+  );
   // An import's setup checklist re-checks on each thread refresh, so refresh once setup closes.
   const importSetupOpen = useRef(false);
   useEffect(() => {
@@ -1063,6 +1202,7 @@ function SpaceShell() {
         openIntegrations={() => setOverlay({ kind: "integrations" })}
         openSkills={() => setOverlay({ kind: "skills" })}
         openSpaceChat={openSpaceChat}
+        onOpenRun={openRun}
       />
 
       {/* Keep the composer's z-index inside the chat so phone overlays like the side panel cover it. */}
@@ -1128,6 +1268,9 @@ function SpaceShell() {
               key={activeSnapshot?.threadId}
               meId={userId}
               scrollRef={thread.messageScroll}
+              dockInsetPx={
+                computerOpen && computerControls.computerVariant === "dock" ? dockHeightPx : 0
+              }
               scrollRequest={scrollRequest}
               onScrollRequestHandled={clearScrollRequest}
               followRequest={composer.sentCount}
@@ -1143,6 +1286,14 @@ function SpaceShell() {
               running={transcriptRunning}
               workingBots={workingBots}
               workingRoutine={workingRoutineName(workingRuns)}
+              runStartedAtMs={runStartedAtMs}
+              liveRunId={liveRun?.id ?? null}
+              computerRunId={computerRunId}
+              computerState={computerState.computer?.state}
+              focusRunId={focusRunId}
+              focusLatchedRunIds={focusLatchedRunIds}
+              focusEmpty={focusEmpty}
+              onFocusLatched={onFocusLatched}
               userBubble={userBubble}
               onCallBack={
                 bootstrapMe?.phoneCallsEnabled && !inGroup && active
@@ -1169,11 +1320,68 @@ function SpaceShell() {
               callHoldsSpeaker={callHoldsSpeaker}
               onSpeak={speakMessage}
               onOpenComputer={computerControls.onOpenComputer}
+              onOpenComputerDock={computerControls.onOpenComputerDock}
               onReleaseComputer={computerControls.onReleaseComputer}
               onOpenImportSetup={openImportSetup}
               rpc={rpc}
             />
           )}
+          {computerOpen && computerBot ? (
+            <ComputerOverlay
+              bot={computerBot}
+              computer={computer}
+              computerViewport={computerState.computerViewport}
+              recordingSkill={recordingSkill}
+              teachBusy={teachBusy}
+              hasControl={computerControls.hasControl}
+              composerRunning={composerRunning}
+              sending={sending}
+              booting={booting}
+              sendError={sendError}
+              embeddedScreenUrl={computerControls.embeddedScreenUrl}
+              screenFrameKey={computerState.screenFrameKey}
+              heldScreen={computerState.heldScreen}
+              screenConnected={computerState.screenConnected}
+              screenPainted={computerState.screenPainted}
+              screenFrameRef={computerState.setScreenFrame}
+              computerScreenError={computerControls.computerScreenError}
+              computerBooting={computerControls.computerBooting}
+              onStopTeaching={stopTeaching}
+              onStopRun={() => void stopRun()}
+              onRelease={computerControls.releaseComputer}
+              // Fullscreen by design: taking control from the dock needs the full view.
+              onTakeControl={() => void openComputer(computerBot.id, true)}
+              // Fullscreen by design: starting from the dock opens the full view.
+              onStart={() => void openComputer(computerBot.id)}
+              onRefreshTeaching={refreshActiveTeaching}
+              onClose={() => {
+                const dismissedRunId = computerRunId ?? liveRun?.id;
+                if (computerControls.computerVariant === "dock" && dismissedRunId)
+                  computerControls.dismissDockForRun(dismissedRunId);
+                setComputerOpen(false);
+                setDockHeightPx(0);
+              }}
+              variant={computerControls.computerVariant}
+              // N7: two distinct notions stay separate — runLive/computerRunActive means "this
+              // bot's run is live", while computerState means "the machine's state". They can
+              // disagree (machine running with no live run) by design.
+              runLive={computerRunActive}
+              headerRunState={headerRunState}
+              onOpenFull={() => computerControls.setComputerVariant("full")}
+              onMinimize={() => computerControls.compactComputer()}
+              onDockResize={onDockResize}
+            />
+          ) : null}
+          {computerOpen && computerBot && computerControls.computerVariant === "full" ? (
+            // Sibling of the overlay, never inside it: this stays reachable even if a live DOM
+            // element covers the full view's own header. Fixed + z-50 and it takes only the safe
+            // area insets (not the visualViewport geometry), so it is immune to that sync. It sits
+            // above the composer band (bottom-24) so it never covers Send/Stop at the screen's
+            // bottom edge — B1.
+            <ComputerFullMinimizeFallback
+              onMinimize={() => computerControls.compactComputer()}
+            />
+          ) : null}
         </div>
         {active || activeGroup ? (
           // Let messages continue behind the composer's rounded top corners.
@@ -1448,34 +1656,6 @@ function SpaceShell() {
         host={{ desktop: Boolean(desktopBridge()), apple: isApplePlatform() }}
         dictation={Boolean(bootstrapMe?.phoneCallsEnabled)}
       />
-
-      {computerOpen && computerBot ? (
-        <ComputerOverlay
-          bot={computerBot}
-          computer={computer}
-          computerViewport={computerState.computerViewport}
-          recordingSkill={recordingSkill}
-          teachBusy={teachBusy}
-          hasControl={computerControls.hasControl}
-          composerRunning={composerRunning}
-          sending={sending}
-          booting={booting}
-          sendError={sendError}
-          embeddedScreenUrl={computerControls.embeddedScreenUrl}
-          screenFrameKey={computerState.screenFrameKey}
-          heldScreen={computerState.heldScreen}
-          screenFrameRef={computerState.setScreenFrame}
-          computerScreenError={computerControls.computerScreenError}
-          computerBooting={computerControls.computerBooting}
-          onStopTeaching={stopTeaching}
-          onStopRun={() => void stopRun()}
-          onRelease={computerControls.releaseComputer}
-          onTakeControl={() => void openComputer(computerBot.id, true)}
-          onStart={() => void openComputer(computerBot.id)}
-          onRefreshTeaching={refreshActiveTeaching}
-          onClose={() => setComputerOpen(false)}
-        />
-      ) : null}
     </BotsSidebarLayout>
   );
 

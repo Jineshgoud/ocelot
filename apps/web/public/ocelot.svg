@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Ocelot brand mark: wild-cat head. Same geometry as the in-app
+       LogoAvatarCat (packages/core/src/logo-avatar-art.ts), scaled 0.64
+       from the 100x100 plate space. Flat fills only; transparent background.
+       Deep shade #893F0C is logoAvatarPaint(#F97316).deep. -->
+  <g transform="scale(0.64)">
+    <path d="M30 4L18 30C10 40 8 56 14 68C20 82 34 92 50 92C66 92 80 82 86 68C92 56 90 40 82 30L70 4Q68 1 66 5L58 22Q50 17 42 22L34 5Q32 1 30 4Z" fill="#F97316"/>
+    <path d="M30 11L24 27L37 23Z" fill="#893F0C"/>
+    <path d="M70 11L76 27L63 23Z" fill="#893F0C"/>
+    <ellipse cx="34" cy="30" rx="2.4" ry="3" fill="#893F0C"/>
+    <ellipse cx="50" cy="26" rx="2.4" ry="3" fill="#893F0C"/>
+    <ellipse cx="66" cy="30" rx="2.4" ry="3" fill="#893F0C"/>
+    <ellipse cx="40.5" cy="40" rx="5.2" ry="8" fill="#171717"/>
+    <ellipse cx="59.5" cy="40" rx="5.2" ry="8" fill="#171717"/>
+    <path d="M44.5 58Q50 55.5 55.5 58Q54 65.5 50 65.5Q46 65.5 44.5 58Z" fill="#171717"/>
+  </g>
+</svg>

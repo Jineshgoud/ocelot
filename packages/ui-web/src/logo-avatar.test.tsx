@@ -17,18 +17,27 @@ describe("logo-derived avatar prototype", () => {
       ).toContain(`data-color="${expected}"`);
     }
   });
-  it("renders the eye-free brand body with vector eyes and an accessible name", () => {
+  it("renders the eye-free brand cat with vector eyes and an accessible name", () => {
     const html = renderToString(<LogoAvatar activity="reading" label="Inbox is reading" />);
     expect(html).toContain('data-vector-body="true"');
     expect(html).not.toContain("<image");
     expect(html).not.toContain("<filter");
-    // The two light windows contain vector gradients only, never an image or baked eyes.
-    expect([...html.matchAll(/<mask\b/g)]).toHaveLength(2);
-    expect(html).toContain("mask-type:luminance");
+    // The brand mark is the Ocelot cat: flat vector paths, never an image or baked eyes.
+    expect(html).toContain("logo-avatar-cat");
     expect(html).not.toContain("orange-bot.png");
     expect(html).toContain("logo-avatar-gaze");
     expect(html).toContain('role="img"');
     expect(html).toContain('aria-label="Inbox is reading"');
+  });
+
+  it("renders the Ocelot cat for the brand and the ghost for seeded bots", () => {
+    const ghostHtml = renderToString(<LogoAvatar identity="seed-bot-1" />);
+    expect(renderToString(<LogoAvatar />)).toContain("logo-avatar-cat");
+    expect(ghostHtml).not.toContain("logo-avatar-cat");
+    // The ghost body renders luminance rim masks; the negative assertion
+    // above would also pass on an empty render, so assert the ghost is
+    // really there.
+    expect(ghostHtml).toContain("mask-type:luminance");
   });
 
   it("gives repeated avatars unique local mask and gradient references", () => {
@@ -40,7 +49,10 @@ describe("logo-derived avatar prototype", () => {
     );
     const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.length).toBeGreaterThan(4);
+    // The brand cat emits two local references per avatar (plate clip + eye
+    // gradient); the ghost body emitted more. Uniqueness is the property
+    // under test, and the count guards against emitting none.
+    expect(ids.length).toBeGreaterThanOrEqual(4);
   });
 
   it.each([16, 20])("keeps %spx avatars still", (size) => {

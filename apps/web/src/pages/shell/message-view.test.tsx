@@ -18,10 +18,13 @@ vi.mock("../../lib/rpc", () => ({ rpc: { skills, artifacts: { get: vi.fn() } } }
 vi.mock("@lingui/core/macro", () => ({
   plural: (count: number, forms: { one: string; other: string }) =>
     (count === 1 ? forms.one : forms.other).replace("#", String(count)),
+  t: (strings: TemplateStringsArray, ...values: unknown[]) => String.raw(strings, ...values),
 }));
 
 vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
+  Plural: ({ value, one, other }: { value: number; one: string; other: string }) =>
+    (value === 1 ? one : other).replace("#", String(value)),
   useLingui: () => ({
     t: (strings: TemplateStringsArray, ...values: unknown[]) => String.raw(strings, ...values),
   }),
@@ -91,6 +94,7 @@ function renderView(
         callHoldsSpeaker={false}
         onSpeak={vi.fn()}
         onOpenComputer={vi.fn()}
+        onOpenComputerDock={vi.fn()}
         onReleaseComputer={vi.fn()}
         showToolActivity={false}
         onReply={vi.fn()}
@@ -226,6 +230,7 @@ it("keeps an edit made after a save when the saved status arrives late", async (
         callHoldsSpeaker={false}
         onSpeak={vi.fn()}
         onOpenComputer={vi.fn()}
+        onOpenComputerDock={vi.fn()}
         onReleaseComputer={vi.fn()}
         showToolActivity={false}
         onReply={vi.fn()}
@@ -310,6 +315,54 @@ it("names the person a reply quotes instead of saying You", () => {
   expect(container.querySelector('[data-testid="reply-parent-preview"]')?.textContent).toContain(
     "Ana: Find us a restaurant",
   );
+});
+
+const stepsBlocks = (steps: Array<{ label: string; count: number }>): ThreadMessage["blocks"] => [
+  { kind: "steps", steps },
+];
+
+it("shows the steps card by default and names it Steps", () => {
+  renderView("bot", stepsBlocks([{ label: "Shell", count: 2 }]), { showToolActivity: true });
+  const card = container.querySelector('[data-testid="tool-activity"]');
+  expect(card).not.toBeNull();
+  const header = card?.querySelector("button[aria-expanded]")?.textContent ?? "";
+  expect(header).toContain("2 steps");
+});
+
+it("renders no steps card when the preference is off", () => {
+  renderView("bot", stepsBlocks([{ label: "Shell", count: 2 }]), { showToolActivity: false });
+  expect(container.querySelector('[data-testid="tool-activity"]')).toBeNull();
+  expect(container.querySelector('[data-testid="tool-activity-line"]')).toBeNull();
+});
+
+it("says a focused run called no tools, with the failure reason when there is one", () => {
+  renderView("bot", [{ kind: "text", text: "The run stopped early." }], {
+    message: {
+      id: "message",
+      threadId: "thread",
+      seq: 1,
+      role: "bot",
+      runId: "run-1",
+      createdAt: new Date().toISOString(),
+      blocks: [{ kind: "text", text: "The run stopped early." }],
+    },
+    focusEmpty: { reason: "The request was blocked by the content policy." },
+  });
+  const line = container.querySelector('[data-testid="run-no-tools"]');
+  expect(line?.textContent).toContain("This run called no tools");
+  expect(line?.textContent).toContain("blocked by the content policy");
+
+  renderView("bot", [{ kind: "text", text: "The run stopped early." }], {
+    focusEmpty: {},
+  });
+  expect(container.querySelector('[data-testid="run-no-tools"]')?.textContent).toBe(
+    "This run called no tools",
+  );
+});
+
+it("does not add the empty-tools line to every reply", () => {
+  renderView("bot", [{ kind: "text", text: "Hello" }], {});
+  expect(container.querySelector('[data-testid="run-no-tools"]')).toBeNull();
 });
 
 it("speaks the message it renders", () => {

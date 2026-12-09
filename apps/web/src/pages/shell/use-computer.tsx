@@ -14,8 +14,11 @@ import {
   probeScreenStatus,
   proxiedScreenCapability,
   SCREEN_FRAME_LOAD_TIMEOUT_MS,
+  SCREEN_FRAME_REPORTED_LOAD_TIMEOUT_MS,
   screenFrameError,
   screenFrameMessage,
+  isScreenPageState,
+  screenFramePainted,
   screenFrameStarted,
 } from "../../lib/computer-screen";
 import type { Panel } from "../../lib/right-panel-state";
@@ -28,10 +31,36 @@ import { useEventListener } from "../../lib/use-event-listener";
 const COMPUTER_CACHE_LIMIT = 20;
 // How long this tab's own take or release waits for its matching live event.
 const OWN_CONTROL_EVENT_MS = 10_000;
-
 type CachedComputer = { computer: ComputerStatus | null; screenUrl: string | null };
 /** A screen URL beside what the server said of its sign-in, so the two never drift apart. */
 type Screen = Pick<ComputerScreenResult, "url" | "singleUseSignIn">;
+
+/** The overlay header's run state, wider than the narrow `computerRunActive` in Shell. */
+export type HeaderRunState = "working-live" | "working-connecting" | "finished" | "idle";
+
+/**
+ * Decide the overlay header's run state. A working run (composer busy or any working run in the
+ * thread) is "live" only once the screen has actually painted, so the header never claims "live"
+ * while the pane still says "Connecting…". A run that has ended is "finished" only when the screen
+ * is painted too — an ended run that never painted (a short run on a cold desktop) reads "idle",
+ * the static label, rather than falsely claiming a live screen beside a "Connecting…" cover.
+ */
+export function headerRunState({
+  running,
+  screenConnected,
+  screenPainted,
+  computerState,
+}: {
+  running: boolean;
+  screenConnected: boolean;
+  screenPainted: boolean;
+  computerState: ComputerStatus["state"] | undefined;
+}): HeaderRunState {
+  if (running)
+    return screenConnected && screenPainted ? "working-live" : "working-connecting";
+  return computerState === "running" && screenConnected && screenPainted ? "finished" : "idle";
+}
+
 
 /** The computer shown beside the chat or full screen, and its screen. */
 export function useComputerState({
@@ -100,6 +129,10 @@ export function useComputerState({
   // and the page reports its own state; nothing past "loading" by the timeout means it stalled.
   const [screenFrame, setScreenFrame] = useState<HTMLIFrameElement | null>(null);
   const [screenLoadError, setScreenLoadError] = useState<string | null>(null);
+  const [screenConnected, setScreenConnected] = useState(false);
+  // Whether the framed screen has painted a frame. The cover hides only on this, so the iframe's
+  // own black background never shows between connecting and the first drawn desktop.
+  const [screenPainted, setScreenPainted] = useState(false);
   // An error that replaced the screen waits for Retry rather than spending another sign-in.
   const screenErrorShown = useRef(false);
   // Synced before the frame's unmount cleanup runs, from committed renders only.
@@ -111,6 +144,9 @@ export function useComputerState({
     );
   });
   const screenFrameReported = useRef(false);
+  // The same fact as state, so a report re-renders and re-arms the load deadline with its longer
+  // wait. The ref answers synchronously inside the message handler; this mirrors it for render.
+  const [screenReported, setScreenReported] = useState(false);
   // A screen that drops after connecting loads again by itself now and then, through the proxy's
   // full check, by remounting its frame.
   // Each bot's screen has its own allowance.
@@ -167,9 +203,17 @@ export function useComputerState({
   }, [screenUrl, computerOpen]);
   useEffect(() => {
     // Only a mounted frame resets the error: its own failure unmounts it, and Retry remounts it.
-    if (!screenFrame) return;
+    if (!screenFrame) {
+      // Reset on the null path too, so a reopened screen does not flash black for a frame.
+      setScreenConnected(false);
+      setScreenPainted(false);
+      return;
+    }
     setScreenLoadError(null);
+    setScreenConnected(false);
+    setScreenPainted(false);
     screenFrameReported.current = false;
+    setScreenReported(false);
     screenReconnect().loaded();
     const url = embeddableScreenUrl(screenUrl);
     if (!isProxiedScreenUrl(url)) return;
@@ -181,18 +225,26 @@ export function useComputerState({
       cancelled = true;
     };
   }, [screenFrame, screenUrl]);
-  // A new frame or screen URL starts the wait again.
+  // A new frame or screen URL starts the wait again. A frame that has reported gets the longer
+  // wait, since a cold desktop can take 15–20s to its first frame and the shorter one would
+  // reveal a still-black screen.
   const screenLoad = useMemo(() => ({}), [screenFrame, screenUrl]);
   useTimeout(
     () => {
-      if (!screenFrameReported.current)
+      if (!screenFrameReported.current) {
         setScreenLoadError(t`Could not connect to the computer screen`);
+        return;
+      }
+      // The frame reported a state past the deadline yet never painted (an empty or unchanged
+      // desktop). Show the frame rather than hold the cover forever on a paint that won't come.
+      setScreenPainted(true);
     },
     screenFrame && isProxiedScreenUrl(embeddableScreenUrl(screenUrl))
-      ? SCREEN_FRAME_LOAD_TIMEOUT_MS
+      ? screenReported
+        ? SCREEN_FRAME_REPORTED_LOAD_TIMEOUT_MS
+        : SCREEN_FRAME_LOAD_TIMEOUT_MS
       : null,
-    screenLoad,
-  );
+    [screenLoad, screenReported],  );
   useEffect(() => {
     if (!screenFrame) return;
     const fallback = t`Could not connect to the computer screen`;
@@ -211,7 +263,7 @@ export function useComputerState({
     let reconnectCycle = 0;
     // Whether the reporting screen is connected, so a read deadline that lands on a
     // reconnected screen leaves it showing instead of replacing it with the error.
-    let screenConnected = false;
+    let frameConnected = false;
     const stopped = new AbortController();
     const onMessage = (event: MessageEvent) => {
       if (event.source !== screenFrame.contentWindow) return;
@@ -220,10 +272,26 @@ export function useComputerState({
       if (message.rakazoScreen !== "loading" && message.rakazoScreen !== "connecting") {
         setHeldScreen(null);
       }
-      if (screenFrameStarted(message)) screenFrameReported.current = true;
-      if (message.rakazoScreen === "connected") screenConnected = true;
-      else if (message.rakazoScreen === "failed" || message.rakazoScreen === "disconnected")
-        screenConnected = false;
+      if (screenFrameStarted(message)) {
+        screenFrameReported.current = true;
+        setScreenReported(true);
+      }
+      // The cover lifts on the first painted frame, never on "connected": a connected screen can
+      // still be a black page until the desktop's first update lands. Painting says nothing about
+      // the connection itself, so it is not a reconnect signal, and the rest below only handles
+      // connection states.
+      if (screenFramePainted(message)) setScreenPainted(true);
+      if (message.rakazoScreen === "connected") {
+        frameConnected = true;
+        setScreenConnected(true);
+      } else if (message.rakazoScreen === "failed" || message.rakazoScreen === "disconnected") {
+        frameConnected = false;
+        setScreenConnected(false);
+        // A drop covers the dead frame again, even one that had painted: a dropped screen is a
+        // black screen. The reconnect path's own read deadline covers the case where the re-cover
+        // lands with no new frame or URL to restart the load deadline above.
+        setScreenPainted(false);
+      }
       const singleUse = Boolean(screen.singleUseSignIn);
       if (singleUse && message.rakazoScreen === "connected") {
         // The screen page can rejoin by itself, and a fresh read would end that session again.
@@ -233,6 +301,7 @@ export function useComputerState({
         if (!reconnectReadOut) reconnectPending = false;
         liveSingleUseUrl.current = screenUrl;
       }
+      if (!isScreenPageState(message.rakazoScreen)) return;
       if (
         message.rakazoScreen === "connected" &&
         screenRefocus.current.connected(document.activeElement, screenFrame, document.body)
@@ -279,7 +348,7 @@ export function useComputerState({
               // read's own answer is invalidated and shown as timed out.
               if (readRequest !== screenRequest.current) return;
               screenRequest.current += 1;
-              if (!screenConnected) {
+              if (!frameConnected) {
                 screenRefocus.current.forget();
                 setScreenLoadError(fallback);
               }
@@ -373,6 +442,16 @@ export function useComputerState({
   }, [computerOpen]);
   useEventListener(viewport, "resize", syncViewport);
   useEventListener(viewport, "scroll", syncViewport);
+  // The visual viewport's own events miss a window resize or rotation that lands a new layout
+  // before the full view measures, so re-read the CURRENT values on both.
+  useEventListener(viewport ? window : null, "resize", syncViewport);
+  useEventListener(viewport ? window : null, "orientationchange", syncViewport);
+  // Re-read after a full-view transition (a layout landed that visualViewport did not report).
+  const syncComputerViewport = useCallback(() => {
+    if (!computerOpenRef.current) return;
+    const live = window.visualViewport;
+    if (live) setComputerViewport({ height: live.height, offsetTop: live.offsetTop });
+  }, []);
   const screenRequest = useRef(0);
   const computerVisible = useRef(false);
   computerVisible.current = computerOpen;
@@ -561,6 +640,7 @@ export function useComputerState({
     computerOpenRef,
     computerBotIdRef,
     computerViewport,
+    syncComputerViewport,
     computerError,
     setComputerError,
     computerErrorFromScreen,
@@ -573,6 +653,8 @@ export function useComputerState({
     heldScreen,
     screenLoadError,
     setScreenLoadError,
+    screenConnected,
+    screenPainted,
     screenAwaitsRetry,
     resetScreenReconnect,
     computerVisible,

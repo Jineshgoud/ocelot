@@ -7,6 +7,8 @@ import {
   estimateContextTokens,
   providerContextPrefix,
 } from "./context-selection.js";
+import { parseModelSecret } from "./model-secret.js";
+import { connectionModelSettings } from "./model-settings.js";
 import { createRuntimeContextPolicy, rebuildPaysOff } from "./runtime-context.js";
 
 const model = {
@@ -352,6 +354,53 @@ describe("append-only run transcript", () => {
     const sent = simulateRun(input, steps);
     expect(sent.map(imageCount)).toEqual([0, 1, 2, 3, 4, 5, 2, 3, 4, 5, 2]);
     expect(rewrites(sent)).toEqual([6, 10]);
+    for (const context of sent) expect(staleThinking(context)).toEqual([]);
+  });
+
+  it("keeps a Mistral run under eight images by rebuilding at the ninth", () => {
+    // The catalog does not describe a model Mistral hosts from another family, so the provider's
+    // documented cap arrives through the connection's settings rather than a saved value.
+    const cap = connectionModelSettings(
+      parseModelSecret("sk-synthetic-key"),
+      "mistral",
+      "deepseek-v4-1-flash",
+    ).maxImagesPerPrompt;
+    expect(cap).toBe(8);
+    const input = request({
+      contextStrategy: "retrieval",
+      model: { provider: "mistral", id: "deepseek-v4-1-flash", maxImagesPerPrompt: cap },
+    });
+    const steps: Step[] = Array.from({ length: 12 }, () => ({
+      tool: "computer_observe",
+      screenshot: true,
+    }));
+    const sent = simulateRun(input, steps);
+    for (const context of sent) expect(imageCount(context)).toBeLessThanOrEqual(8);
+    expect(Math.max(...sent.map(imageCount))).toBe(8);
+    // The first rebuild prunes to the newest two frames; the run then appends up to the cap again.
+    expect(sent.map(imageCount)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 2, 3, 4, 5]);
+    expect(rewrites(sent)).toEqual([9]);
+    const rebuiltIds = sent[9]!.messages.flatMap((message) =>
+      message.role === "toolResult"
+        ? (message.content as Array<{ type: string; data?: string }>)
+            .filter((part) => part.type === "image")
+            .map((part) => part.data)
+        : [],
+    );
+    // The rebuild prunes to the two newest frames at the moment it fires (frames 7 and 8, the
+    // last that had arrived); the frames the same tool loop appends after it stay, up to the cap.
+    expect(rebuiltIds).toEqual(["frame-7", "frame-8"]);
+    expect(
+      sent
+        .at(-1)!
+        .messages.flatMap((message) =>
+          message.role === "toolResult"
+            ? (message.content as Array<{ type: string; data?: string }>)
+                .filter((part) => part.type === "image")
+                .map((part) => part.data)
+            : [],
+        ),
+    ).toEqual(["frame-7", "frame-8", "frame-9", "frame-10", "frame-11"]);
     for (const context of sent) expect(staleThinking(context)).toEqual([]);
   });
 

@@ -1,8 +1,17 @@
 import type { ModelSettings } from "@rakazo/contracts";
+import { canonicalPiProviderId } from "@rakazo/contracts";
 import type { StoredModelSecret } from "./model-secret.js";
 import { catalogKnowsModel, compatibleModelSeesImages } from "./model-vision.js";
 
 type LegacyCredential = { supportsImages?: boolean | null; defaultModel?: string | null };
+
+/**
+ * A provider's documented images-per-request cap, for models the bundled catalog does not
+ * describe. The Mistral API rejects a request carrying more than eight images, including
+ * models it hosts from other families, so a later call instead of a rejection rebuilds the
+ * transcript down to the limit.
+ */
+const DEFAULT_MAX_IMAGES_PER_PROMPT: Readonly<Record<string, number>> = { mistral: 8 };
 
 /**
  * The settings a model on this connection runs with. A model's own saved settings replace
@@ -16,8 +25,13 @@ export function connectionModelSettings(
   credential?: LegacyCredential,
 ): ModelSettings {
   const settings = savedModelSettings(secret, modelId, credential);
-  if (!catalogKnowsModel(provider, modelId)) return settings;
-  const { images: _images, reasoning: _reasoning, ...limits } = settings;
+  const imageDefault = DEFAULT_MAX_IMAGES_PER_PROMPT[canonicalPiProviderId(provider)];
+  const limited =
+    settings.maxImagesPerPrompt === undefined && imageDefault !== undefined
+      ? { ...settings, maxImagesPerPrompt: imageDefault }
+      : settings;
+  if (!catalogKnowsModel(provider, modelId)) return limited;
+  const { images: _images, reasoning: _reasoning, ...limits } = limited;
   return limits;
 }
 

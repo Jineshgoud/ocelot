@@ -5,15 +5,17 @@ import { isComputerAllowanceUsed } from "@rakazo/contracts";
 import {
   COMPUTER_CONTROL_HEARTBEAT_MS,
   COMPUTER_HEARTBEAT_MS,
+  isActive,
   isRetryableError,
 } from "@rakazo/core";
 import { Button, Spinner } from "@rakazo/ui-web";
 import type { RefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ComputerMaintenanceActions } from "../../components/ComputerMaintenanceActions";
 import { computersAreUnavailable } from "../../components/ComputersUnavailableHint";
 import { runsOnUserMachine } from "../../lib/computer-sandbox";
 import { bootComputerOnce, embeddableScreenUrl } from "../../lib/computer-screen";
+import { hasOpenDialog } from "../../lib/has-open-dialog";
 import type { Panel } from "../../lib/right-panel-state";
 import type { createSpaceRpc } from "../../lib/rpc";
 import {
@@ -40,6 +42,8 @@ export function useComputerControls({
   refreshThread,
   refreshGroupThread,
   onUpgrade,
+  liveRunId,
+  liveRunBotId,
 }: {
   rpc: ReturnType<typeof createSpaceRpc>;
   state: ComputerState;
@@ -58,6 +62,8 @@ export function useComputerControls({
   ) => Promise<ThreadSnapshot>;
   refreshGroupThread: (groupId: string) => Promise<ThreadSnapshot>;
   onUpgrade: () => void;
+  liveRunId?: string | null;
+  liveRunBotId?: string | null;
 }) {
   const { t } = useLingui();
   const {
@@ -112,6 +118,16 @@ export function useComputerControls({
     setScreenLoadError(null);
   }, [computerBot?.id, screenUrl]);
   const computerBootEpoch = useRef(0);
+  const [computerVariant, setComputerVariant] = useState<"full" | "dock">("full");
+  const computerVariantRef = useRef(computerVariant);
+  useLayoutEffect(() => {
+    computerVariantRef.current = computerVariant;
+  }, [computerVariant]);
+  const dismissedDockRunIds = useRef(new Set<string>());
+  const autoSurfacedRunId = useRef<string | null>(null);
+  function dismissDockForRun(runId: string) {
+    dismissedDockRunIds.current.add(runId);
+  }
   const controlRequests = useRef(new Set<string>());
 
   async function bootComputer({
@@ -233,9 +249,58 @@ export function useComputerControls({
     }).catch(() => undefined);
   }, [computerBlockedByRun]);
 
+  // A live run that already has a running computer surfaces the dock once, on its own.
+  useEffect(() => {
+    // A new run must not downgrade an open fullscreen view to the dock.
+    if (computerOpen) return;
+    if (!liveRunId || !liveRunBotId) return;
+    if (!runStatus || !isActive(runStatus)) return;
+    if (dismissedDockRunIds.current.has(liveRunId)) return;
+    if (autoSurfacedRunId.current === liveRunId) return;
+    // MANDATORY money guard: never boot from here.
+    if (computer?.state !== "running") return;
+    if (liveRunBotId !== activeBotId.current) return;
+    autoSurfacedRunId.current = liveRunId;
+    void openComputerRef.current(liveRunBotId, false, "dock");
+  }, [computerOpen, liveRunId, liveRunBotId, runStatus, computer?.state]);
+
+  // Escape steps down: full view downgrades to the dock (nothing unmounts, so the iframe and its
+  // single-use screen stay put), and Escape in the dock closes it. A screen's own frame cannot
+  // reach this handler; its shim forwards Escape, and the chrome carries a Minimize button.
+  const closeDock = useCallback(() => {
+    const dismissedRunId = liveRunId ?? liveRunBotId;
+    if (dismissedRunId) dismissDockForRun(dismissedRunId);
+    setComputerOpen(false);
+  }, [liveRunId, liveRunBotId]);
+  const compactComputer = useCallback(() => {
+    if (computerVariantRef.current === "full") setComputerVariant("dock");
+    else closeDock();
+  }, [closeDock]);
   useEventListener(computerOpen ? window : null, "keydown", (event) => {
-    if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229)
-      setComputerOpen(false);
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+    // A composer dialog or menu owns its Escape; only step the computer down over an idle chat.
+    if (
+      computerVariantRef.current === "full" &&
+      typeof document !== "undefined" &&
+      hasOpenDialog(document, true)
+    )
+      return;
+    event.preventDefault();
+    compactComputer();
+  });
+  // A screen loaded into an app-served page reports a bare Escape from its own document (its keys
+  // never bubble here); downgrade or close exactly as the window handler would.
+  useEventListener(computerOpen ? window : null, "message", (event) => {
+    const data = event.data;
+    if (!data || typeof data !== "object" || Object.keys(data).length !== 1) return;
+    if (data.rakazoScreenEscape !== true) return;
+    if (
+      computerVariantRef.current === "full" &&
+      typeof document !== "undefined" &&
+      hasOpenDialog(document, true)
+    )
+      return;
+    compactComputer();
   });
 
   const hasControl = userHoldsComputerControl(computer, computerBot?.id);
@@ -292,7 +357,7 @@ export function useComputerControls({
   }, [controlBotNeedsRead, computerOpen]);
 
   /** Open the computer view. Only an explicit Take control asks for the lease. */
-  async function openComputer(botId?: string, takeControl = false) {
+  async function openComputer(botId?: string, takeControl = false, variant: "full" | "dock" = "full") {
     const id = botId ?? active?.id;
     if (!id) return false;
     const bot = botsRef.current.find((candidate) => candidate.id === id);
@@ -309,6 +374,7 @@ export function useComputerControls({
     }
     // Reopening during a boot shows it; a second boot would be refused as busy.
     const bootInFlight = bootsInFlight.current.has(id) || targetComputer?.state === "booting";
+    setComputerVariant(variant);
     setComputerOpen(true);
     computerVisible.current = true;
     if (bootInFlight && !takeControl) {
@@ -334,6 +400,9 @@ export function useComputerControls({
   openComputerRef.current = openComputer;
   const onOpenComputer = useCallback((botId?: string, takeControl?: boolean) => {
     void openComputerRef.current(botId, takeControl);
+  }, []);
+  const onOpenComputerDock = useCallback((botId?: string) => {
+    void openComputerRef.current(botId, false, "dock");
   }, []);
 
   async function releaseComputer(reason?: ComputerReleaseReason) {
@@ -501,6 +570,11 @@ export function useComputerControls({
     computerBot,
     openComputer,
     onOpenComputer,
+    onOpenComputerDock,
+    computerVariant,
+    setComputerVariant,
+    compactComputer,
+    dismissDockForRun,
     onReleaseComputer,
     releaseComputer,
     refreshComputerFor,

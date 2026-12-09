@@ -191,14 +191,19 @@ export function TeachComputerOverlayControl({
       <PopoverTrigger
         data-testid="teach-start-button"
         aria-label={t`Teach a task`}
+        title={t`Teach a task`}
         disabled={busy || syncingRecording}
-        render={<Button variant="outline" size="sm" />}
+        render={
+          <Button variant="outline" size="sm" className="max-[480px]:size-8 max-[480px]:px-0" />
+        }
       >
         <span
           aria-hidden
           className="inline-block h-2 w-2 shrink-0 rounded-full border border-foreground"
         />
-        <Trans>Teach a task</Trans>
+        <Trans>
+          <span className="max-[480px]:hidden">Teach a task</span>
+        </Trans>
       </PopoverTrigger>
       <PopoverContent
         align="end"

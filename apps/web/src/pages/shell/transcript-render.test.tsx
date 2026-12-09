@@ -120,6 +120,7 @@ function Host({ messages }: { messages: ThreadMessage[] }) {
       callHoldsSpeaker={false}
       onSpeak={reply}
       onOpenComputer={reply}
+      onOpenComputerDock={reply}
       onReleaseComputer={resolved}
     />
   );

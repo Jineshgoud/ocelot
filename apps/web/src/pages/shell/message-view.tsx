@@ -4,6 +4,7 @@ import { ChatMarkdown, LinkifiedText, withBlockMentions } from "@rakazo/chat-ui/
 import type {
   BotAvatarSet,
   ComputerReleaseReason,
+  ComputerStatus,
   LoginFieldInput,
   MessageBlock,
   MessageReaction,
@@ -18,7 +19,7 @@ import { ArtifactFileCard } from "../../components/ArtifactFileCard";
 import { AskCard } from "../../components/AskCard";
 import { CollaborationMarker } from "../../components/ai/CollaborationMarker";
 import { CloudAgentCard } from "../../components/CloudAgentCard";
-import { ComputerCard } from "../../components/ComputerCard";
+import { ComputerCard, ComputerLivePointer } from "../../components/ComputerCard";
 import { McpAppCard } from "../../components/McpAppCard";
 import { PageBlockCard } from "../../components/pages/PageBlockCard";
 import { SubagentCard } from "../../components/SubagentCard";
@@ -81,10 +82,18 @@ export const MessageView = memo(function MessageView({
   callHoldsSpeaker,
   onSpeak,
   onOpenComputer,
+  onOpenComputerDock,
+  showComputerPointer,
+  computerState,
   onReleaseComputer,
   onOpenImportSetup,
   rpc,
   showToolActivity,
+  runStartedAt,
+  frozenDurationMs,
+  focusRun,
+  focusEmpty,
+  onFocusLatched,
   onReply,
   onMarkUnread,
   markedUnread = false,
@@ -130,6 +139,11 @@ export const MessageView = memo(function MessageView({
   callHoldsSpeaker: boolean;
   onSpeak: (message: ThreadMessage) => void;
   onOpenComputer: (botId?: string, takeControl?: boolean) => void;
+  onOpenComputerDock: (botId?: string) => void;
+  /** This message carries the latest computer run, so the pointer row mounts here. */
+  showComputerPointer?: boolean;
+  /** The computer's state, so the pointer offers to watch, retry, or wake it. */
+  computerState?: ComputerStatus["state"];
   onReleaseComputer: (
     botId: string,
     runId: string | undefined,
@@ -139,6 +153,18 @@ export const MessageView = memo(function MessageView({
   onOpenImportSetup?: (target: ImportSetupTarget) => void;
   rpc: ReturnType<typeof createSpaceRpc>;
   showToolActivity: boolean;
+  /** Epoch ms when the live run started, for the live elapsed timer. */
+  runStartedAt?: number;
+  /** The elapsed run time frozen when the run ended, when the block carries none. */
+  frozenDurationMs?: number;
+  /** A run jump landed on this message, so its card opens once. */
+  focusRun?: boolean;
+  /**
+   * The focused run's reply made no tool call, so the card says so instead of opening
+   * onto nothing. Set only for the run the reader jumped to.
+   */
+  focusEmpty?: { reason?: string | null };
+  onFocusLatched?: () => void;
   onReply: (message: ThreadMessage) => void;
   onMarkUnread: (message: ThreadMessage) => void;
   markedUnread?: boolean;
@@ -152,7 +178,26 @@ export const MessageView = memo(function MessageView({
       (block) => block.kind === "text" || block.kind === "progress" || block.kind === "steps",
     );
   const isLive = message.id.startsWith("progress:");
+  // Compute the frozen value in the same render as the isLive flip, so the first completed
+  // render already shows a duration (the run-clock endRun effect freezes it right after).
+  const frozenMs = !isLive
+    ? (frozenDurationMs ?? (runStartedAt ? Date.now() - runStartedAt : undefined))
+    : undefined;
   const quoteMessageId = message.id.includes(":") ? undefined : message.id;
+  const focusEmptyLine = focusEmpty ? (
+    <div
+      className="flex justify-start text-body-sm text-muted-foreground"
+      data-testid="run-no-tools"
+    >
+      <span className="truncate">
+        {focusEmpty.reason ? (
+          t`This run called no tools · ${focusEmpty.reason}`
+        ) : (
+          <Trans>This run called no tools</Trans>
+        )}
+      </span>
+    </div>
+  ) : null;
 
   // Only what is drawn names the mentioned bots; copy, quote, and speech keep the original text.
   const blocks = useMemo(
@@ -248,6 +293,15 @@ export const MessageView = memo(function MessageView({
       ? message.blocks.findIndex((block) => block.kind === "ask")
       : textAnchorIndex;
   const peerReceipt = isPeerReceiptBlocks(message.blocks);
+  const computerPointer = showComputerPointer ? (
+    <div className="mt-3 w-full min-w-0">
+      <ComputerLivePointer
+        botId={message.botId}
+        state={computerState}
+        onOpen={onOpenComputerDock}
+      />
+    </div>
+  ) : null;
   const hoverActions = peerReceipt ? null : (
     <MessageHoverActions
       message={message}
@@ -259,14 +313,23 @@ export const MessageView = memo(function MessageView({
     />
   );
   if (isNarration) {
-    if (visibleNarrationBlocks.length === 0) return null;
+    if (visibleNarrationBlocks.length === 0) return focusEmptyLine;
     if (isToolOnlyNarration(message.blocks, showToolActivity)) {
       return (
         <>
           {messageContext}
           <div className="relative">
-            <ToolOnlyNarration blocks={visibleNarrationBlocks} live={isLive} />
+            <ToolOnlyNarration
+              blocks={visibleNarrationBlocks}
+              live={isLive}
+              startedAt={isLive ? runStartedAt : undefined}
+              frozenDurationMs={frozenMs}
+              messageId={message.id}
+              focusOpen={focusRun}
+              onFocusLatched={onFocusLatched}
+            />
             {hoverActions}
+            {computerPointer}
           </div>
         </>
       );
@@ -288,7 +351,11 @@ export const MessageView = memo(function MessageView({
                       key={i}
                       live={isLive}
                       stepCount={toolStepCount(block.steps)}
-                      durationMs={block.durationMs}
+                      durationMs={block.durationMs ?? frozenMs}
+                      startedAt={isLive ? runStartedAt : undefined}
+                      messageId={message.id}
+                      focusOpen={focusRun}
+                      onFocusLatched={onFocusLatched}
                     >
                       <ToolSteps
                         steps={block.steps}
@@ -333,7 +400,9 @@ export const MessageView = memo(function MessageView({
           </div>
           {hoverActions}
         </div>
+        {focusEmptyLine}
         {pageCards}
+        {computerPointer}
       </>
     );
   }
@@ -354,7 +423,11 @@ export const MessageView = memo(function MessageView({
                 live={isLive}
                 steps={block.steps}
                 stepCount={toolStepCount(block.steps)}
-                durationMs={block.durationMs}
+                durationMs={block.durationMs ?? frozenMs}
+                startedAt={isLive ? runStartedAt : undefined}
+                messageId={message.id}
+                focusOpen={focusRun}
+                onFocusLatched={onFocusLatched}
               />
             );
           }
@@ -684,7 +757,9 @@ export const MessageView = memo(function MessageView({
         })}
         {hoverAnchorIndex === -1 ? hoverActions : null}
       </div>
+      {focusEmptyLine}
       {pageCards}
+      {computerPointer}
     </>
   );
 });

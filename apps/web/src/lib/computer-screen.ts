@@ -115,7 +115,26 @@ export function isProxiedScreenUrl(url: string | null): url is string {
 /** How long a framed screen may stay silent before the app treats it as not loaded. */
 export const SCREEN_FRAME_LOAD_TIMEOUT_MS = 15_000;
 
-export type ScreenFrameState = "loading" | "connecting" | "connected" | "failed" | "disconnected";
+/**
+ * How long a framed screen that has reported a state may wait for its first painted frame. A cold
+ * desktop can take 15–20s to draw, so this is longer than the silence budget: revealing the frame
+ * early would show a still-black screen.
+ */
+export const SCREEN_FRAME_REPORTED_LOAD_TIMEOUT_MS = 28_000;
+
+/** The connection states a screen reports; "painted" is about its pixels, not its connection. */
+export function isScreenPageState(state: ScreenFrameState): state is Exclude<ScreenFrameState, "painted"> {
+  return state !== "painted";
+}
+
+export type ScreenFrameState =
+  | "loading"
+  | "connecting"
+  | "connected"
+  /** The first frame drawn to the canvas: the cover lifts on this, not on "connected". */
+  | "painted"
+  | "failed"
+  | "disconnected";
 
 export interface ScreenFrameMessage {
   rakazoScreen: ScreenFrameState;
@@ -126,6 +145,7 @@ const SCREEN_FRAME_STATES: ReadonlySet<string> = new Set<ScreenFrameState>([
   "loading",
   "connecting",
   "connected",
+  "painted",
   "failed",
   "disconnected",
 ]);
@@ -143,6 +163,12 @@ export function screenFrameMessage(data: unknown): ScreenFrameMessage | null {
 export function screenFrameStarted(message: ScreenFrameMessage): boolean {
   return message.rakazoScreen !== "loading";
 }
+
+/** Whether a report shows the first frame is on the canvas, so the cover can lift. */
+export function screenFramePainted(message: ScreenFrameMessage): boolean {
+  return message.rakazoScreen === "painted";
+}
+
 
 /** The error a frame report means for the screen, or null while it is fine. */
 export function screenFrameError(message: ScreenFrameMessage, fallback: string): string | null {

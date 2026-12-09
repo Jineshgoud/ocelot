@@ -4,6 +4,7 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type {
   BotAvatarSet,
   ComputerReleaseReason,
+  ComputerStatus,
   LoginFieldInput,
   MessageReaction,
   ThreadMessage,
@@ -13,7 +14,6 @@ import {
   expandPeerReplies,
   groupVoiceChats,
   isPeerReceiptBlocks,
-  liveActivityLine,
   liveMessageComposing,
   peerExchangeLines,
   projectBotMentions,
@@ -24,11 +24,20 @@ import {
   voiceChatHoldsMessage,
 } from "@rakazo/core";
 import type { GroupAvatarMember } from "@rakazo/ui-web";
-import { Button, cn, Spinner } from "@rakazo/ui-web";
+import { Button, cn, GroupAvatar, Spinner } from "@rakazo/ui-web";
 import { ArrowDown } from "lucide-react";
 import type { CSSProperties, RefObject } from "react";
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActiveBotGlyph } from "../../components/ai/CollaborationMarker";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { LoadingState } from "../../components/ai/primitives";
 import { VoiceChatCard } from "../../components/call/VoiceChatCard";
 import type { ArtifactTarget } from "../../lib/artifact-open";
 import { projectPageCards } from "../../lib/page-cards";
@@ -38,6 +47,7 @@ import {
   quoteDraftForSelection,
 } from "../../lib/quote-selection";
 import type { createSpaceRpc } from "../../lib/rpc";
+import { endRun, getRunDuration, getRunStart, peekRunStart } from "../../lib/run-clock";
 import { messageHasVisibleBlocks } from "../../lib/tool-activity-view";
 import { TRANSCRIPT_CONTENT_PADDING } from "../../lib/transcript-layout";
 import { transcriptIsNearEnd, transcriptMovedDown } from "../../lib/transcript-scroll";
@@ -72,7 +82,16 @@ export const Transcript = memo(function Transcript({
   running,
   workingBots,
   workingRoutine,
+  runStartedAtMs,
+  liveRunId,
+  computerRunId,
+  computerState,
+  focusRunId,
+  focusLatchedRunIds,
+  focusEmpty,
+  onFocusLatched,
   userBubble,
+  dockInsetPx = 0,
   onCallBack,
   onLoadOlder,
   onOpenBot,
@@ -95,6 +114,7 @@ export const Transcript = memo(function Transcript({
   callHoldsSpeaker,
   onSpeak,
   onOpenComputer,
+  onOpenComputerDock,
   onReleaseComputer,
   onOpenImportSetup,
   rpc,
@@ -117,8 +137,21 @@ export const Transcript = memo(function Transcript({
   running: boolean;
   workingBots: GroupAvatarMember[];
   workingRoutine?: string;
+  /** Epoch ms when the live run started, from the server when available. */
+  runStartedAtMs?: number;
+  liveRunId?: string | null;
+  computerRunId?: string | null;
+  computerState?: ComputerStatus["state"];
+  focusRunId?: string | null;
+  /** Runs whose focus latch is held across a live→done flip, so their card re-opens. */
+  focusLatchedRunIds?: ReadonlySet<string>;
+  /** The focused run whose reply made no tool call, so it says so instead of opening onto nothing. */
+  focusEmpty?: { runId: string; reason?: string | null } | null;
+  onFocusLatched?: (runId: string) => void;
   /** Your bubbles take the bot's color in its own chat. */
   userBubble?: { background: string; foreground: string };
+  /** Room the floating computer dock takes at the chat's bottom; the last messages stay clear of it. */
+  dockInsetPx?: number;
   /** Calls the bot back from a missed call in the transcript. */
   onCallBack?: () => void;
   onLoadOlder: () => void | Promise<void>;
@@ -150,6 +183,7 @@ export const Transcript = memo(function Transcript({
   callHoldsSpeaker: boolean;
   onSpeak: (message: ThreadMessage) => void;
   onOpenComputer: (botId?: string, takeControl?: boolean) => void;
+  onOpenComputerDock: (botId?: string) => void;
   onReleaseComputer: (
     botId: string,
     runId: string | undefined,
@@ -164,6 +198,9 @@ export const Transcript = memo(function Transcript({
   const jumpScrolling = useRef(false);
   const autoScrolling = useRef(false);
   const lastScrollTop = useRef<number | null>(null);
+  // A touch still down when the dock opens: the browser owns the scroller until the finger lifts.
+  const pointerScrolledSinceTouch = useRef(false);
+  const followOnRelease = useRef<boolean | null>(null);
   // The fallback that ends a smooth jump to the latest message when no scroll reaches the end.
   const [autoScrollFallback, setAutoScrollFallback] = useState<{ ms: number } | null>(null);
   const jumpButtonRef = useRef<HTMLButtonElement>(null);
@@ -247,8 +284,35 @@ export const Transcript = memo(function Transcript({
   );
   const separatorIds = timeSeparatorIds(shownMessages);
   const unreadDividerId = unreadDividerMessageId(shownMessages, unreadAfterSeq, olderCursor, meId);
-  const workingLabel =
-    liveActivityLine(messages) ?? (workingRoutine ? t`Running ${workingRoutine}…` : t`Working…`);
+  // Only the live run is seeded with the server's start; other runs keep their first-seen
+  // start (or none). A run ends when liveRunId leaves it, or when its progress: message goes
+  // away while it is not the current live run. A run with no progress: message still ends
+  // through the liveRunId transition, not through mere absence from messages.
+  const prevLiveRunIds = useRef<Set<string>>(new Set());
+  const prevLiveRunId = useRef<string | null>(null);
+  useEffect(() => {
+    const current = new Set<string>();
+    for (const message of messages) {
+      if (!message.id.startsWith("progress:") || !message.runId) continue;
+      current.add(message.runId);
+      if (message.runId === liveRunId) getRunStart(message.runId, runStartedAtMs);
+    }
+    const previousLive = prevLiveRunId.current;
+    if (previousLive && previousLive !== liveRunId) endRun(previousLive);
+    for (const runId of prevLiveRunIds.current) {
+      if (!current.has(runId) && runId !== liveRunId) endRun(runId);
+    }
+    prevLiveRunIds.current = current;
+    prevLiveRunId.current = liveRunId ?? null;
+  }, [messages, liveRunId, runStartedAtMs]);
+  const latestComputerRunMessageId = useMemo(() => {
+    if (!computerRunId) return null;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const candidate = messages[index];
+      if (candidate?.runId === computerRunId) return candidate.id;
+    }
+    return null;
+  }, [messages, computerRunId]);
   const [quoteDraft, setQuoteDraft] = useState<{
     message: ThreadMessage;
     text: string;
@@ -495,6 +559,27 @@ export const Transcript = memo(function Transcript({
     });
   }, [onLoadOlder, scrollRef]);
 
+  // The dock floats over the chat's bottom, so the scroller is padded by its height while docked.
+  // Opening keeps a reader at the tail pinned to it; closing keeps a reader scrolled up where they
+  // were, both without a visible jump.
+  const dockOpen = dockInsetPx > 0;
+  const appliedDockInset = useRef(dockInsetPx);
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    const previous = appliedDockInset.current;
+    appliedDockInset.current = dockInsetPx;
+    if (!element || previous === dockInsetPx) return;
+    if (pointerScrolledSinceTouch.current) {
+      // Finger still down: the browser owns the scroller, and moving it now would fight the drag.
+      followOnRelease.current = following.current;
+      return;
+    }
+    if (following.current) snapToEnd();
+    else if (previous === 0 && dockInsetPx > 0) element.scrollTop += dockInsetPx - previous;
+    else if (dockInsetPx === 0 && previous > 0)
+      element.scrollTop = Math.max(0, element.scrollTop - previous);
+  }, [dockInsetPx, scrollRef, snapToEnd]);
+
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
@@ -509,10 +594,15 @@ export const Transcript = memo(function Transcript({
           lastScrollTop.current = event.currentTarget.scrollTop;
           autoScrolling.current = false;
           following.current = false;
+          pointerScrolledSinceTouch.current = true;
         }}
         onScrollEnd={() => {
           followIfNearEnd();
           if (jumpScrolling.current) endJumpScroll();
+          const followAfterRelease = followOnRelease.current;
+          followOnRelease.current = null;
+          pointerScrolledSinceTouch.current = false;
+          if (followAfterRelease) snapToEnd();
         }}
         onWheel={(event) => {
           if (event.deltaY < 0) {
@@ -543,14 +633,15 @@ export const Transcript = memo(function Transcript({
           }
         }}
         className={`rk-scroll isolate flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto scroll-pt-16 scroll-pb-7 pt-20 pb-12 md:pt-[84px] md:pb-13 ${TRANSCRIPT_CONTENT_PADDING}`}
-        style={
-          userBubble
+        style={{
+          ...(userBubble
             ? ({
                 "--chat-user": userBubble.background,
                 "--chat-user-foreground": userBubble.foreground,
               } as CSSProperties)
-            : undefined
-        }
+            : undefined),
+          ...(dockOpen ? { paddingBottom: `calc(3rem + ${dockInsetPx}px)` } : undefined),
+        }}
       >
         {olderCursor != null ? (
           <Button
@@ -630,7 +721,9 @@ export const Transcript = memo(function Transcript({
                                   block.kind === "computer",
                               ) || pageView.pages.has(message.id)
                                 ? "w-full"
-                                : "w-fit"
+                                : message.id === latestComputerRunMessageId
+                                  ? "w-full"
+                                  : "w-fit"
                             } min-w-0 ${bubbleFrameWidth(message.role)}`
                     }
                   >
@@ -672,10 +765,36 @@ export const Transcript = memo(function Transcript({
                       callHoldsSpeaker={callHoldsSpeaker}
                       onSpeak={onSpeak}
                       onOpenComputer={onOpenComputer}
+                      onOpenComputerDock={onOpenComputerDock}
+                      showComputerPointer={message.id === latestComputerRunMessageId}
+                      computerState={computerState}
                       onReleaseComputer={onReleaseComputer}
                       onOpenImportSetup={onOpenImportSetup}
                       rpc={rpc}
                       showToolActivity={showToolActivity}
+                      runStartedAt={
+                        message.runId
+                          ? message.runId === liveRunId
+                            ? getRunStart(message.runId, runStartedAtMs)
+                            : peekRunStart(message.runId)
+                          : undefined
+                      }
+                      frozenDurationMs={message.runId ? getRunDuration(message.runId) : undefined}
+                      focusRun={
+                        message.runId != null &&
+                        (message.runId === focusRunId ||
+                          (focusLatchedRunIds?.has(message.runId) ?? false))
+                      }
+                      focusEmpty={
+                        focusEmpty && message.runId === focusEmpty.runId
+                          ? { reason: focusEmpty.reason }
+                          : undefined
+                      }
+                      onFocusLatched={
+                        message.runId != null && onFocusLatched
+                          ? () => onFocusLatched(message.runId as string)
+                          : undefined
+                      }
                       onReply={onReply}
                       onMarkUnread={onMarkUnread}
                       onReact={onReact}
@@ -709,7 +828,13 @@ export const Transcript = memo(function Transcript({
         !messages.some(
           (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
         ) ? (
-          <ActiveBotGlyph bots={workingBots} label={workingLabel} />
+          <div role="status" className="flex min-h-10 min-w-0 items-center gap-2.5 px-1">
+            <GroupAvatar members={workingBots} size={28} />
+            <LoadingState
+              label={workingRoutine ? t`Running ${workingRoutine}…` : t`Thinking`}
+              startedAt={liveRunId ? getRunStart(liveRunId, runStartedAtMs) : undefined}
+            />
+          </div>
         ) : null}
       </div>
       {quoteDraft ? <QuoteSelectionButton range={quoteDraft.range} onQuote={applyQuote} /> : null}

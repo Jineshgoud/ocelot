@@ -1,10 +1,12 @@
-import type { AssistantMessage, Model, TranscriptContext } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Model, ToolCall, TranscriptContext } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
-import { beforeEach, expect, it, vi } from "vitest";
+import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { approvalPausedToolResult } from "./approval-effect.js";
 import { builtinAgentTools } from "./builtin.tool-definition.js";
+import { describeToolActivity } from "./pi-runtime-tools.js";
 
 const fake = vi.hoisted(() => ({ models: new Map<string, unknown>(), stream: vi.fn() }));
 vi.mock("@earendil-works/pi-ai/providers/all", () => ({
@@ -297,25 +299,19 @@ it("keeps the default unset tool surface and prompt unchanged", async () => {
     "enter_computer_mode",
   );
 });
-it("requires entry even when main and computer are the same model", async () => {
+it("auto-enters on a direct screen tool call even when main and computer are the same model", async () => {
   const input = request();
   input.computerModel!.id = "main";
   script([
-    ["browser_act", { actions: [{ kind: "click", ref: "button-1" }] }],
-    ["enter_computer_mode", { goal: "Click" }],
     ["browser_act", { actions: [{ kind: "click", ref: "button-1" }] }],
     ["leave_computer_mode", { summary: "Done" }],
     [undefined],
   ]);
   await run(input);
   expect(input.executeTool).toHaveBeenCalledTimes(1);
-  expect(fake.stream.mock.calls.map((c) => c[2].reasoning)).toEqual([
-    "high",
-    "high",
-    "medium",
-    "medium",
-    "high",
-  ]);
+  // The call dispatched on the computer target (effort medium) after auto-entry, so the
+  // main model never had to spend a turn calling enter_computer_mode at high effort.
+  expect(fake.stream.mock.calls.map((c) => c[2].reasoning)).toEqual(["high", "medium", "high"]);
 });
 it.each([false, true])(
   "resumes cross-provider takeover without repeating it (reverse=%s)",
@@ -405,25 +401,18 @@ it("cancellation in computer mode prevents further effects and model calls", asy
   expect(input.executeTool).toHaveBeenCalledTimes(1);
 });
 
-it("runs the user's own screen tools only in computer mode", async () => {
+it("auto-enters the user's own screen tools reached through use_tool", async () => {
   const input = request();
   input.tools = builtinAgentTools.filter((t) => t.name === "user_computer_observe");
   script([
-    ["use_tool", { name: "user_computer_observe", arguments: { app: "Notes" } }],
-    ["enter_computer_mode", { goal: "Look at Notes" }],
     ["use_tool", { name: "user_computer_observe", arguments: { app: "Notes" } }],
     ["leave_computer_mode", { summary: "Done" }],
     [undefined],
   ]);
   await run(input);
+  // The use_tool call to a computer tool auto-enters and runs, so no separate entry turn.
   expect(input.executeTool).toHaveBeenCalledTimes(1);
-  expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual([
-    "main",
-    "main",
-    "computer",
-    "computer",
-    "main",
-  ]);
+  expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual(["main", "computer", "main"]);
 });
 it("keeps the main model's own reasoning after computer work", async () => {
   const input = request();
@@ -500,9 +489,14 @@ it("switches main -> computer -> main before any GUI effect, preserving namespac
     "high",
   ]);
   const names = (ctx: TranscriptContext) => getCurrentTools(ctx.messages).map((t) => t.name);
-  expect(names(fake.stream.mock.calls[0]![1])).not.toContain("browser_act");
+  // The browser tools are offered in main mode so a direct call can auto-enter; the other
+  // computer tools stay filtered there and appear only after the switch.
+  expect(names(fake.stream.mock.calls[0]![1])).toContain("browser_act");
+  expect(names(fake.stream.mock.calls[0]![1])).not.toContain("request_takeover");
   expect(names(fake.stream.mock.calls[1]![1])).toContain("browser_act");
-  expect(names(fake.stream.mock.calls[3]![1])).not.toContain("browser_act");
+  expect(names(fake.stream.mock.calls[1]![1])).toContain("request_takeover");
+  expect(names(fake.stream.mock.calls[3]![1])).toContain("browser_act");
+  expect(names(fake.stream.mock.calls[3]![1])).not.toContain("request_takeover");
   expect(input.executeTool).toHaveBeenCalledTimes(1);
   expect(vi.mocked(input.executeTool!).mock.calls[0]![2]).toBe('["pi-tool","main","browser_act"]');
 });
@@ -646,4 +640,436 @@ it("defines the mode switches the model sees", () => {
       "Finish computer work and return a summary to the main model in this same run. Call this alone.",
     parameters: text("summary"),
   });
+});
+
+it("auto-enters computer mode for a use_tool call to a computer tool outside it", async () => {
+  const input = request();
+  input.tools = builtinAgentTools.filter((t) => ["open_path", "launch_app"].includes(t.name));
+  const toolResults: string[] = [];
+  const toolEvents: Array<{ name: string }> = [];
+  fake.stream.mockImplementation(
+    (target: Model<"openai-completions">, context: TranscriptContext) => {
+      toolResults.push(
+        ...context.messages
+          .filter((message) => message.role === "toolResult")
+          .flatMap((message) =>
+            message.content.map((part) => (part.type === "text" ? part.text : "")),
+          ),
+      );
+      const step = fake.stream.mock.calls.length;
+      if (step === 1)
+        return response(target, "use_tool", {
+          name: "open_path",
+          arguments: { path: "https://example.com" },
+        });
+      return response(target, undefined);
+    },
+  );
+  const events: Array<{ type: string; name?: string }> = [];
+  for await (const event of new PiAgentRuntime().run(input, {
+    signal: new AbortController().signal,
+  }))
+    events.push(event as { type: string; name?: string });
+  for (const event of events) if (event.type === "tool") toolEvents.push(event as { name: string });
+
+  // The use_tool call to a computer tool auto-enters and runs the real tool in the same
+  // turn, so the model has to spend no extra turn calling enter_computer_mode.
+  expect(input.executeTool).toHaveBeenCalledTimes(1);
+  expect(toolResults).toContainEqual(expect.stringContaining('{"ok":true}'));
+  expect(toolEvents.map((event) => event.name)).toEqual(["open_path"]);
+});
+
+it("leaves a tool trace for a use_tool computer call that auto-enters and runs", async () => {
+  const input = request();
+  input.tools = builtinAgentTools.filter((t) => ["open_path", "launch_app"].includes(t.name));
+  fake.stream.mockImplementation(
+    (target: Model<"openai-completions">, _context: TranscriptContext) => {
+      if (fake.stream.mock.calls.length === 1)
+        return response(target, "use_tool", {
+          name: "open_path",
+          arguments: { path: "https://example.com" },
+        });
+      return response(target, undefined);
+    },
+  );
+  const events = await run(input);
+  const toolEvents = events.filter(
+    (event) => (event as { type: string }).type === "tool",
+  ) as Array<{ name: string; args: Record<string, unknown> }>;
+
+  // The call auto-entered and ran the real tool, leaving exactly one trace named for it.
+  expect(toolEvents).toHaveLength(1);
+  const [ran] = toolEvents;
+  expect(ran).toMatchObject({ name: "open_path", args: { path: "https://example.com" } });
+  expect(describeToolActivity(ran?.name ?? "", ran?.args)).toBe("Opening https://example.com");
+  expect(input.executeTool).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the plain not-found message for a non-computer tool", async () => {
+  const input = request();
+  input.tools = builtinAgentTools.filter((t) => ["open_path", "launch_app"].includes(t.name));
+  const toolResults: string[] = [];
+  fake.stream.mockImplementation(
+    (target: Model<"openai-completions">, context: TranscriptContext) => {
+      toolResults.push(
+        ...context.messages
+          .filter((message) => message.role === "toolResult")
+          .flatMap((message) =>
+            message.content.map((part) => (part.type === "text" ? part.text : "")),
+          ),
+      );
+      if (fake.stream.mock.calls.length === 1)
+        return response(target, "use_tool", { name: "not_a_real_tool", arguments: {} });
+      return response(target, undefined);
+    },
+  );
+  await run(input);
+  expect(
+    toolResults.some((text) => text.includes("not_a_real_tool is not available. Use a name")),
+  ).toBe(true);
+});
+
+// fix4-2 (G4): a direct browser/screen tool call in main mode auto-enters computer mode
+// and re-dispatches with the original arguments, proven with a stubbed `streamFn` and a
+// mock `executeTool` — no live browser, no pi-core cooperation.
+describe("auto-enter for a direct browser tool call", () => {
+  const browserTools = ["browser_navigate", "browser_snapshot", "browser_act"];
+
+  function browserRequest(): AgentRunRequest {
+    const input = request();
+    input.tools = builtinAgentTools.filter((t) =>
+      [...browserTools, "enter_computer_mode", "request_takeover"].includes(t.name),
+    );
+    input.executeTool = vi.fn(async () => ({
+      title: "Example Domain",
+      url: "https://example.com",
+    }));
+    input.onModelChange = vi.fn(async () => {});
+    return input;
+  }
+
+  // A single assistant message carrying every call: one parallel batch when no tool is
+  // sequential, one sequential batch otherwise.
+  function batch(
+    target: Model<"openai-completions">,
+    calls: Array<[string, Record<string, unknown>]>,
+  ) {
+    const message: AssistantMessage = {
+      role: "assistant",
+      api: target.api,
+      provider: target.provider,
+      model: target.id,
+      content: calls.map(([name, arguments_], index) => ({
+        type: "toolCall" as const,
+        id: `${name}-${index}`,
+        name,
+        arguments: arguments_ as ToolCall["arguments"],
+      })),
+      stopReason: "toolUse",
+      timestamp: 1,
+      usage: {
+        input: 4,
+        output: 2,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 6,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    };
+    const stream = new AssistantMessageEventStream();
+    stream.push({ type: "done", reason: "toolUse", message });
+    stream.end(message);
+    return stream;
+  }
+
+  function toolResultsOf(context: TranscriptContext): string[] {
+    return context.messages
+      .filter((message) => message.role === "toolResult")
+      .flatMap((message) => message.content.map((part) => (part.type === "text" ? part.text : "")));
+  }
+
+  function offeredNames(callIndex: number): string[] {
+    return getCurrentTools(fake.stream.mock.calls[callIndex]![1].messages).map((t) => t.name);
+  }
+
+  // Assertions 1–3: entry, re-dispatch exactly once with the original args, real result.
+  it("enters computer mode and re-dispatches the same call with unchanged args", async () => {
+    const input = browserRequest();
+    const args = { url: "https://example.com" };
+    script([["browser_navigate", args], [undefined]]);
+    await run(input);
+
+    // 1. Entry: onModelChange fired with the computer model; the next request offers the
+    // full computer tool list (request_takeover is filtered in main mode).
+    expect(input.onModelChange).toHaveBeenCalledWith(
+      input.computerModel!.provider,
+      input.computerModel!.id,
+      true,
+    );
+    expect(offeredNames(1)).toContain("request_takeover");
+
+    // 2. Re-dispatch exactly once, with the original args and a provided executionId.
+    expect(input.executeTool).toHaveBeenCalledTimes(1);
+    const [name, dispatchedArgs, executionId] = vi.mocked(input.executeTool!).mock.calls[0]!;
+    expect(name).toBe("browser_navigate");
+    expect(dispatchedArgs).toEqual(args);
+    expect(typeof executionId).toBe("string");
+    expect(executionId).toContain("browser_navigate");
+
+    // 3. The real result reaches the model, not the miss or the rejection text.
+    const results = toolResultsOf(fake.stream.mock.calls.at(-1)![1]);
+    expect(results.some((text) => text.includes("Example Domain"))).toBe(true);
+    expect(results.some((text) => text.includes("Tool browser_navigate not found"))).toBe(false);
+    expect(results.some((text) => text.includes("needs computer mode"))).toBe(false);
+  });
+
+  // B1 regression: a leave_computer_mode returns the live mode to main, so a later direct
+  // browser call must auto-enter AGAIN. A cached entry flag would swallow that second entry.
+  it("re-enters computer mode after an explicit leave, then a direct browser call", async () => {
+    const input = browserRequest();
+    script([
+      ["browser_navigate", { url: "https://first.example" }],
+      ["leave_computer_mode", { summary: "Done" }],
+      ["browser_navigate", { url: "https://second.example" }],
+      [undefined],
+    ]);
+    await run(input);
+
+    expect(input.onModelChange).toHaveBeenCalledTimes(3);
+    const entries = vi
+      .mocked(input.onModelChange!)
+      .mock.calls.filter((call) => call[1] === input.computerModel!.id && call[2] === true);
+    expect(entries).toHaveLength(2);
+    for (const call of entries)
+      expect(call).toEqual([input.computerModel!.provider, input.computerModel!.id, true]);
+    expect(input.executeTool).toHaveBeenCalledTimes(2);
+    const results = toolResultsOf(fake.stream.mock.calls.at(-1)![1]);
+    expect(results.some((text) => text.includes("Example Domain"))).toBe(true);
+  });
+
+  // Assertion 4: no-computer negative. Without a computer target the browser tool is a plain
+  // offered tool, so the call runs once with no entry and no miss.
+  it("runs a browser tool once, with no entry, when no computer is configured", async () => {
+    const input = browserRequest();
+    input.computerModel = undefined;
+    script([["browser_navigate", { url: "https://example.com" }], [undefined]]);
+    await run(input);
+    expect(input.onModelChange).not.toHaveBeenCalled();
+    expect(input.executeTool).toHaveBeenCalledTimes(1);
+    expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual(["main", "main"]);
+    const results = toolResultsOf(fake.stream.mock.calls.at(-1)![1]);
+    expect(results.some((text) => text.includes("Example Domain"))).toBe(true);
+  });
+
+  // Assertion 5: unknown-tool negative keeps pi-core's own not-found message.
+  it("keeps pi-core's not-found for an unknown non-computer tool", async () => {
+    const input = browserRequest();
+    script([["nope_tool", {}], [undefined]]);
+    await run(input);
+    const results = toolResultsOf(fake.stream.mock.calls.at(-1)![1]);
+    expect(results.some((text) => text.includes("Tool nope_tool not found"))).toBe(true);
+    expect(input.executeTool).not.toHaveBeenCalled();
+    expect(input.onModelChange).not.toHaveBeenCalled();
+  });
+
+  // Assertion 7: one batch with two browser calls enters once and dispatches both.
+  it("enters once for a parallel browser_navigate + browser_snapshot batch", async () => {
+    const input = browserRequest();
+    const navArgs = { url: "https://example.com" };
+    const snapArgs = { query: "login" };
+    const dispatched: Array<[string, Record<string, unknown>]> = [];
+    input.executeTool = vi.fn(async (name, args) => {
+      dispatched.push([name, args as Record<string, unknown>]);
+      return { ok: true, name };
+    });
+    fake.stream.mockImplementation((target: Model<"openai-completions">) =>
+      fake.stream.mock.calls.length === 1
+        ? batch(target, [
+            ["browser_navigate", navArgs],
+            ["browser_snapshot", snapArgs],
+          ])
+        : response(target, undefined),
+    );
+    await run(input);
+
+    // One transition for the batch; both calls dispatched with their original args.
+    expect(input.onModelChange).toHaveBeenCalledTimes(1);
+    expect(input.onModelChange).toHaveBeenCalledWith(
+      input.computerModel!.provider,
+      input.computerModel!.id,
+      true,
+    );
+    expect(dispatched.map(([name]) => name).sort()).toEqual([
+      "browser_navigate",
+      "browser_snapshot",
+    ]);
+    expect(dispatched.find(([name]) => name === "browser_navigate")?.[1]).toEqual(navArgs);
+    expect(dispatched.find(([name]) => name === "browser_snapshot")?.[1]).toEqual(snapArgs);
+  });
+
+  // SF1 regression: a batch carrying a browser call (auto-enters) AND enter_computer_mode in the
+  // same turn must switch once, not twice. The explicit tool's transition is a no-op because the
+  // live mode already equals its target.
+  it("enters once when a batch pairs a browser call with enter_computer_mode", async () => {
+    const input = browserRequest();
+    fake.stream.mockImplementation((target: Model<"openai-completions">) =>
+      fake.stream.mock.calls.length === 1
+        ? batch(target, [
+            ["browser_navigate", { url: "https://example.com" }],
+            ["enter_computer_mode", { goal: "Browse" }],
+          ])
+        : response(target, undefined),
+    );
+    await run(input);
+
+    expect(input.onModelChange).toHaveBeenCalledTimes(1);
+    expect(input.onModelChange).toHaveBeenCalledWith(
+      input.computerModel!.provider,
+      input.computerModel!.id,
+      true,
+    );
+    expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual(["main", "computer"]);
+    expect(offeredNames(1)).toContain("request_takeover");
+  });
+
+  // Assertion 9: the next provider request uses the computer model and full tool list.
+  it("after auto-enter the next provider request uses the computer model and full tools", async () => {
+    const input = browserRequest();
+    script([["browser_navigate", { url: "https://example.com" }], [undefined]]);
+    await run(input);
+    expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual(["main", "computer"]);
+    expect(offeredNames(1)).toEqual(expect.arrayContaining([...browserTools, "request_takeover"]));
+  });
+
+  // Assertion 10: a failed entry is cached; a second browser call reuses it, no re-provision.
+  it("caches a failed entry for the run without a second provisioning attempt", async () => {
+    const input = browserRequest();
+    // The entry transition rejects (e.g. provisioning denied); a second browser call in the
+    // SAME run must return the cached error rather than trying to provision again.
+    input.onModelChange = vi.fn(async () => {
+      throw new Error("provision denied");
+    });
+    fake.stream.mockImplementation((target: Model<"openai-completions">) =>
+      fake.stream.mock.calls.length === 1
+        ? batch(target, [
+            ["browser_navigate", { url: "https://a.example" }],
+            ["browser_navigate", { url: "https://b.example" }],
+          ])
+        : response(target, undefined),
+    );
+    await run(input);
+    // One transition attempt total; the tool never dispatched; both calls got the error.
+    expect(input.onModelChange).toHaveBeenCalledTimes(1);
+    expect(input.executeTool).not.toHaveBeenCalled();
+    const results = toolResultsOf(fake.stream.mock.calls.at(-1)![1]);
+    const actionable = results.filter((text) =>
+      text.includes("Computer mode could not start (provision denied)."),
+    );
+    expect(actionable).toHaveLength(2);
+  });
+
+  // Assertion 11: invalid args fail validation before the guard, so no entry.
+  it("bad args never trigger entry; validation fails first", async () => {
+    const input = browserRequest();
+    // browser_navigate requires `url`; an empty object fails pi-core argument validation,
+    // which runs before the execute guard.
+    script([["browser_navigate", {}], [undefined]]);
+    await run(input);
+    expect(input.onModelChange).not.toHaveBeenCalled();
+    expect(input.executeTool).not.toHaveBeenCalled();
+  });
+
+  // Assertion 8: a saved computer-mode turn resumes and its pending browser call runs
+  // WITHOUT a second entry — restore already applied the mode, so auto-enter is a no-op.
+  it("restores a computer-mode turn without a second entry for its pending browser call", async () => {
+    const input = browserRequest();
+    // ask_user pauses the turn mid computer mode so the checkpoint saves mode "computer".
+    input.tools = builtinAgentTools.filter((t) =>
+      [...browserTools, "enter_computer_mode", "request_takeover", "ask_user"].includes(t.name),
+    );
+    const capture: { fn?: () => string } = {};
+    input.onCheckpoint = vi.fn(async (fn) => {
+      capture.fn = fn;
+    });
+    // Enter computer mode, then pause on a question while in computer mode.
+    fake.stream.mockImplementation((target: Model<"openai-completions">) => {
+      const step = fake.stream.mock.calls.length;
+      if (step === 1) return response(target, "enter_computer_mode", { goal: "gen" });
+      return response(target, "ask_user", { question: "Which?", options: ["A", "B"] });
+    });
+    await run(input);
+    const checkpoint = capture.fn!();
+    expect(JSON.parse(checkpoint).computerMode.mode).toBe("computer");
+
+    fake.stream.mockReset();
+    // The resumed run answers the question, then calls a browser tool while already in mode.
+    fake.stream.mockImplementation((target: Model<"openai-completions">) => {
+      const step = fake.stream.mock.calls.length;
+      if (step === 1) return response(target, "browser_navigate", { url: "https://example.com" });
+      return response(target, undefined);
+    });
+    const resumed: AgentRunRequest = {
+      ...input,
+      computerModel: undefined,
+      turnCheckpoint: checkpoint,
+      resumeToolResult: { content: [{ type: "text", text: "A" }] },
+      resolveModel: vi.fn(async (provider: string, id: string) => ({ provider, id, apiKey: "x" })),
+      resolveFallbackModel: vi.fn(async (provider: string, id: string) => ({
+        provider,
+        id,
+        apiKey: "x",
+      })),
+      executeTool: vi.fn(async () => ({ title: "Example Domain" })),
+      onModelChange: vi.fn(async () => {}),
+    };
+    await run(resumed, new AbortController().signal);
+
+    // The restore announces the saved computer model exactly once (its own onModelChange at
+    // startup); the pending browser call adds NO entry transition, so the count stays at one.
+    const entries = vi.mocked(resumed.onModelChange!).mock.calls.filter((call) => call[2] === true);
+    expect(entries).toHaveLength(1);
+    expect(vi.mocked(resumed.onModelChange!).mock.calls).toHaveLength(1);
+    expect(resumed.executeTool).toHaveBeenCalledTimes(1);
+    expect(fake.stream.mock.calls.map((c) => c[0].id)).toEqual(["computer", "computer"]);
+  });
+
+  // Assertion 12: with the rollback flag off, the old surface and the old miss return.
+  it("with AUTO_ENTER_COMPUTER off, browser tools stay filtered and a direct call misses", async () => {
+    vi.stubEnv("AUTO_ENTER_COMPUTER", "0");
+    try {
+      const input = browserRequest();
+      script([["browser_navigate", { url: "https://example.com" }], [undefined]]);
+      await run(input);
+      // The pre-fix surface: browser tools are not offered in main mode.
+      expect(offeredNames(0)).not.toContain("browser_navigate");
+      expect(input.executeTool).not.toHaveBeenCalled();
+      expect(input.onModelChange).not.toHaveBeenCalled();
+      const results = toolResultsOf(fake.stream.mock.calls.at(-1)![1]);
+      expect(results.some((text) => text.includes("Tool browser_navigate not found"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+it("logs the resolved computer model and offered tools once per run", async () => {
+  const sink = createTestSink();
+  installLogger(createLogger({ service: "test", sinks: [sink], level: "debug" }));
+  const input = request();
+  script([
+    ["enter_computer_mode", { goal: "Click" }],
+    ["leave_computer_mode", { summary: "Done" }],
+    [undefined],
+  ]);
+  await run(input);
+  const assembly = sink.events.filter((event) => event.message === "Pi run tool assembly");
+  expect(assembly).toHaveLength(1);
+  expect(assembly[0]).toMatchObject({
+    runId: "mode-run",
+    mode: "main",
+    computerConfigured: true,
+    computerModel: "test/computer",
+    // The browser/screen tools are offered in main mode now, so a direct call can auto-enter.
+    computerToolsOffered: true,
+  });
+  installLogger(createLogger({ service: "test", level: "off", sinks: [] }));
 });

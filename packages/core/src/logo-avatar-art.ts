@@ -132,3 +132,24 @@ export const LOGO_AVATAR_LIGHTING = {
   },
   handLight: { leftPeak: 0.15, rightPeak: 0.24, radius: "62%" },
 } as const;
+
+/** Ocelot brand mark: wild-cat head in the same 0 0 100 100 plate space as
+ * the ghost body, so the shared eyes (40.5 / 59.5, cy 40) land on the face.
+ * Pointed ears, rounded cheeks, small muzzle. Flat fills only: the mark
+ * must stay readable at 16px and as a favicon. */
+export const OCELOT_BRAND_COLOR = "#F97316";
+export const OCELOT_INK = "#171717";
+export const OCELOT_HEAD_PATH =
+  "M30 4L18 30C10 40 8 56 14 68C20 82 34 92 50 92C66 92 80 82 86 68C92 56 90 40 82 30L70 4Q68 1 66 5L58 22Q50 17 42 22L34 5Q32 1 30 4Z";
+export const OCELOT_EAR_LEFT_PATH = "M30 11L24 27L37 23Z";
+export const OCELOT_EAR_RIGHT_PATH = "M70 11L76 27L63 23Z";
+export const OCELOT_NOSE_PATH = "M44.5 58Q50 55.5 55.5 58Q54 65.5 50 65.5Q46 65.5 44.5 58Z";
+export const OCELOT_MUZZLE_LEFT_PATH = "M50 66Q46 71 41 69";
+export const OCELOT_MUZZLE_RIGHT_PATH = "M50 66Q54 71 59 69";
+export const OCELOT_WHISKER_PATHS = ["M17 57L6 54", "M17 64L7 66", "M83 57L94 54", "M83 64L93 66"];
+/** Forehead spots, detailed variant only. */
+export const OCELOT_SPOTS: Array<{ cx: number; cy: number; rx: number; ry: number }> = [
+  { cx: 34, cy: 30, rx: 2.4, ry: 3 },
+  { cx: 50, cy: 26, rx: 2.4, ry: 3 },
+  { cx: 66, cy: 30, rx: 2.4, ry: 3 },
+];
