@@ -9,10 +9,11 @@
 <p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-f97316.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/run_on-your_metal-0ea5e9.svg" alt="Runs on your metal">
-  <img src="https://img.shields.io/badge/Node-%5E22%20%7C%20%5E24%20%7C%2026-339933.svg" alt="Node">
-  <img src="https://img.shields.io/badge/pnpm-9.15-F69220.svg" alt="pnpm">
+  <img src="https://img.shields.io/badge/Node-%5E24.15%20%7C%20%3E%3D26-339933.svg" alt="Node">
+  <img src="https://img.shields.io/badge/pnpm-12.18-F69220.svg" alt="pnpm">
   <img src="https://img.shields.io/badge/Postgres-18-336791.svg" alt="Postgres 18">
   <img src="https://img.shields.io/badge/TypeScript-5-3178C6.svg" alt="TypeScript">
+  <img src="https://img.shields.io/badge/eval_suite-2%2C510_tests-16a34a.svg" alt="2,510-test eval suite">
 </p>
 
 <p align="center">
@@ -100,19 +101,19 @@ flowchart LR
 
 The model thinks, acts through tools, and watches the computer screen it controls. You see the thinking and every step as it happens, and anything consequential waits for your approval first.
 
-## What I changed vs upstream Rakazo
-
-Ocelot started as a fork of [elie222/rakazo](https://github.com/elie222/rakazo). I rebuilt three things on the fork:
-
-- **Model resolution prefers the configured connection.** The agent uses the model connection you set up, instead of falling back silently to something else.
-- **Optimistic send.** Messages appear instantly while the run works in the background, so the chat never feels stuck waiting.
-- **Thinking state, surfaced.** You see the agent Working or Thinking with elapsed time, instead of a silent wait.
-
 ## Evaluation
 
 - A 2,510-test web suite covers the app, plus Playwright end to end checks (24 of 24 passing).
 - Shown at the Anurag University college showcase on Nov 27, 2026. The evaluators asked for a follow-up the next morning.
-- Live demo is down right now while the hosting tunnel is being reconfigured. The app runs locally with the steps below.
+- The hosted demo is offline while the tunnel is reconfigured; the steps below run the full app locally.
+
+## What this fork adds
+
+Ocelot started as a fork of [elie222/rakazo](https://github.com/elie222/rakazo). On top of the upstream platform, the fork changes how the product feels to use:
+
+- **Your configured model wins.** Model resolution prefers the connection you set up, instead of falling back silently to something else.
+- **Optimistic send.** Your message appears the moment you send it, instead of waiting for the round trip, so the chat never looks stuck.
+- **Thinking, out in the open.** A live thinking state with an elapsed timer, a steps panel that stays collapsed until you tap it, and the computer screen docked beside the chat — resizable with a drag handle, minimizable instead of lost.
 
 ---
 
@@ -133,17 +134,9 @@ Ocelot started as a fork of [elie222/rakazo](https://github.com/elie222/rakazo).
 
 **It is actually operable.** Not "works on my machine". There are forty-odd operator docs covering production deploys, backups, observability, secret managers (Infisical), fleet management, restricted networks, and upgrading. That is the difference between a demo and something you can leave running on a Tuesday night.
 
-## What this fork adds
-
-On top of the upstream platform, Ocelot adds three things that change how it feels to use:
-
-- **Your configured model wins.** Model resolution prefers the connection you set up, so the bot runs on the model you chose.
-- **Optimistic send.** Your message appears the moment you send it, instead of waiting for the round trip.
-- **Thinking, out in the open.** A live thinking state with an elapsed timer, a steps panel that stays collapsed until you tap it, and the computer screen docked beside the chat. You can watch the agent work, resize the screen with a drag handle, and minimize it instead of losing it.
-
 ## Sixty seconds to running
 
-Needs Node `^22.22.2 || ^24.0.0 || >=26.0.0` and pnpm `9.15.0` (via corepack), plus Postgres.
+Needs Node `^24.15.0 || >=26.0.0` and pnpm `12.18.0` (via corepack), plus Postgres.
 
 ```bash
 corepack enable
